@@ -7,8 +7,9 @@ Implementação das **fases 1 e 2** do documento [Gestao de Compras.md](Gestao%2
 fundação (Docker, PostgreSQL, autenticação, grupo familiar, PWA instalável) e
 lista compartilhada offline-first com fila de operações e resolução de conflitos.
 
-Escanear nota fiscal, histórico e painel de gastos são as fases 3 a 5 e **não
-estão implementados**.
+Da **fase 3** está pronta a associação entre descrição fiscal e item genérico
+(o motor que liga `ARROZ TIO JOAO TP1 5KG` ao `Arroz` da lista). A extração da
+nota em si, o histórico e o painel de gastos **não estão implementados**.
 
 ---
 
@@ -59,8 +60,8 @@ usado na sincronização, então mudanças no `sync.py` merecem um teste no Dock
 backend\.venv\Scripts\python.exe -m pytest
 ```
 
-22 testes, rodando em SQLite na memória. Cobrem autenticação, isolamento entre
-famílias e os cenários de conflito descritos abaixo.
+60 testes, rodando em SQLite na memória. Cobrem autenticação, isolamento entre
+famílias, os cenários de conflito descritos abaixo e a associação fiscal.
 
 ---
 
@@ -282,6 +283,80 @@ POST /api/v1/sync
 
 ---
 
+## Associação de nota fiscal a item
+
+A nota diz `ARROZ TIO JOAO TP1 5KG`. A lista diz `Arroz`. Ligar os dois é o que
+permite saber quanto se gastou com arroz sem obrigar ninguém a cadastrar
+produto antes de comprar.
+
+Está em [`backend/app/matching.py`](backend/app/matching.py), separado dos
+endpoints de propósito: a regra precisa continuar testável sem subir aplicação
+nem banco.
+
+### A regra central
+
+**Semelhança de texto nunca associa sozinha.** Ela sugere; quem confirma é a
+pessoa. Só evidência aprendida associa automaticamente.
+
+O motivo é concreto: `LEITE CONDENSADO` contém `Leite` inteiro e marca 100 em
+qualquer medida de similaridade por tokens. Associar automaticamente colocaria
+leite condensado na conta do leite para sempre, em silêncio. Separar
+`CONDENSADO` (muda o produto) de `TIO JOAO` (é só a marca) exige saber quais
+palavras são marca — e isso o sistema não sabe no primeiro uso.
+
+Então ele começa perguntando e vai ficando quieto. Cada confirmação vira um
+alias, e o que foi perguntado uma vez não se pergunta de novo.
+
+### Ordem de evidência
+
+| Evidência | Resultado |
+|---|---|
+| GTIN já associado | associa sozinho |
+| Código interno + CNPJ da loja | associa sozinho |
+| Descrição idêntica a uma confirmada | associa sozinho |
+| Parecida com uma descrição confirmada (≥ 90, com folga sobre a segunda) | associa sozinho |
+| Parecida com um nome que está na lista | **só sugere** |
+| Nada acima de 70 | não sugere nada |
+
+O código interno só vale dentro do mesmo estabelecimento: o código 7 de um
+mercado não tem relação com o código 7 de outro.
+
+A medida é extraída da descrição **antes** da comparação — `5KG` contra `2KG` é
+o mesmo produto em outra embalagem — e devolvida à parte, convertida para kg ou
+litro quando a conversão é confiável. Pacote, caixa e dúzia não convertem para
+nada, e isso fica explícito em vez de virar um número inventado.
+
+Abreviação só é expandida quando tem uma leitura possível. `LT` (litro ou
+lata), `SAB` (sabão ou sabonete) e `COND` (condensado ou condicionador) ficam
+como estão: expandir errado apaga o texto original e o erro vira permanente.
+
+### Endpoints
+
+```
+POST   /api/v1/households/<id>/match          classifica linhas, não grava nada
+POST   /api/v1/households/<id>/aliases        confirma; upsert, então corrigir é o mesmo gesto
+GET    /api/v1/households/<id>/aliases        lista o que a família ensinou
+DELETE /api/v1/households/<id>/aliases/<id>   esquece uma associação errada
+```
+
+### O que já se sabe sobre a captura da nota
+
+Duas restrições levantadas antes de escrever qualquer linha de captura:
+
+- **A câmera ao vivo não funciona no app instalado.** `getUserMedia` é
+  bloqueado em modo standalone no iOS ([bug 185448 do
+  WebKit](https://bugs.webkit.org/show_bug.cgi?id=185448), relatado como ainda
+  bloqueado no iOS 12.1). O contorno conhecido é remover o
+  `apple-mobile-web-app-capable`, o que destruiria o modo standalone da lista.
+  Resta ler o QR a partir de uma foto tirada por `<input type="file">`, o que
+  não usa `getUserMedia` — e ainda precisa ser testado no aparelho.
+- **A consulta da SEFAZ-RJ mudou de endereço.** Desde 19/12/2023 o QR aponta
+  para `consultadfe.fazenda.rj.gov.br/consultaNFCe/QRCode`. Se houver CAPTCHA
+  ou bloqueio a acesso automatizado, o caminho é entrada manual — o documento
+  é explícito em não contornar proteção.
+
+---
+
 ## Decisões técnicas e o motivo
 
 **Frontend em ES5 puro, sem bundler.** Nenhuma etapa de build é uma etapa a
@@ -317,9 +392,14 @@ escrita. É o único ponto de fronteira entre famílias.
 
 ## O que ainda não foi verificado
 
-- **Nada foi testado em aparelho real.** O alvo (iPod Touch 6, iOS 12.5.8) não
-  passou por aqui. A compatibilidade com o Safari 12 é fruto das restrições
-  adotadas no código, não de medição.
+- **O teste offline no iPod ainda não foi feito.** O aparelho (iPod Touch 6,
+  iOS 12.5.8) já roda a aplicação: o certificado local é aceito, a PWA está na
+  tela de início e o login funciona. Falta o critério de aceite que dá sentido
+  ao projeto — abrir sem rede, alterar, e sincronizar ao voltar.
+- **Os limiares da associação fiscal são chutes informados.** Nenhuma nota
+  fiscal real passou pelo código. O documento pede calibração com notas reais,
+  e os testes fixam o comportamento esperado, não a precisão contra dados de
+  verdade.
 - A persistência real do armazenamento no Safari — se o sistema limpa e quando —
   continua sendo o maior risco do projeto, exatamente como o documento aponta.
   A tela de Ajustes diz o que sabe e não promete o que não dá para cumprir.
@@ -346,12 +426,14 @@ backend/
     config.py       configuração por ambiente
     models.py       users, households, listas, itens, operações
     merge.py        REGRA DE CONFLITO (gêmeo de frontend/js/merge.js)
+    matching.py     associa descrição fiscal a item genérico
+    aliases.py      endpoints de sugestão e aprendizado
     changes.py      cursor de sincronização por família
     security.py     senha, token, isolamento por família
     auth.py         cadastro, login, convite, membros, listas
     sync.py         POST /api/v1/sync
   migrations/       Alembic
-  tests/            22 testes
+  tests/            60 testes
 frontend/
   index.html        casca + sprite de ícones
   sw.js             Service Worker

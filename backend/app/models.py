@@ -213,6 +213,72 @@ class SyncOperation(db.Model):
     result: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
 
+class ItemAlias(db.Model):
+    """Associação aprendida: uma descrição fiscal já confirmada como um genérico.
+
+    É a memória da família. A primeira nota pergunta quase tudo; cada resposta
+    vira uma linha aqui, e a nota seguinte pergunta menos. Não é catálogo de
+    produto -- o documento é explícito em não exigir cadastro antes de comprar;
+    é só o que esta família já disse sobre as compras desta família.
+
+    ``original_desc`` guarda a descrição como veio na nota. A comparação usa a
+    normalizada, mas jogar fora o texto original impediria recalcular tudo no
+    dia em que as regras de normalização mudarem.
+
+    As restrições de unicidade existem para que uma mesma evidência não aponte
+    para dois genéricos. Em Postgres e SQLite, NULL é sempre distinto de NULL,
+    então as linhas sem GTIN -- a maioria -- não brigam entre si.
+    """
+
+    __tablename__ = "item_aliases"
+    __table_args__ = (
+        UniqueConstraint("household_id", "normalized_desc", name="uq_alias_desc"),
+        UniqueConstraint("household_id", "gtin", name="uq_alias_gtin"),
+        UniqueConstraint(
+            "household_id", "store_cnpj", "internal_code", name="uq_alias_store_code"
+        ),
+        Index("ix_alias_household", "household_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    household_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("households.id"), nullable=False
+    )
+
+    generic_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    normalized_desc: Mapped[str] = mapped_column(String(255), nullable=False)
+    original_desc: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    gtin: Mapped[str | None] = mapped_column(String(14))
+    store_cnpj: Mapped[str | None] = mapped_column(String(14))
+    internal_code: Mapped[str | None] = mapped_column(String(40))
+
+    # "confirmed" (a pessoa disse) ou "auto" (o motor decidiu sozinho com
+    # evidência aprendida). Guardar a origem permite, depois, revisar só o que
+    # a máquina escolheu.
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="confirmed")
+    hits: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    def payload(self) -> dict:
+        return {
+            "id": self.id,
+            "generic_name": self.generic_name,
+            "original_desc": self.original_desc,
+            "normalized_desc": self.normalized_desc,
+            "gtin": self.gtin,
+            "store_cnpj": self.store_cnpj,
+            "internal_code": self.internal_code,
+            "source": self.source,
+            "hits": self.hits,
+            "updated_at": _iso(self.updated_at),
+        }
+
+
 def _iso(value: datetime | None) -> str | None:
     if value is None:
         return None

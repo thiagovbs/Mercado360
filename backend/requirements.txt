@@ -9,5 +9,10 @@ PyJWT==2.10.1
 gunicorn==23.0.0
 python-dotenv==1.0.1
 
+# Similaridade textual para associar descricao fiscal a item generico. O
+# documento nomeia o RapidFuzz; tem wheel compilada para 3.12 (imagem) e 3.14
+# (dev local), entao nao exige toolchain em lugar nenhum.
+rapidfuzz==3.14.7
+
 # Testes
 pytest==8.3.4

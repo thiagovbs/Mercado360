@@ -42,10 +42,11 @@ def create_app(config_object=Config) -> Flask:
     db.init_app(app)
     register_error_handlers(app)
 
-    from . import auth, sync  # noqa: F401  (registra os modelos e as rotas)
+    from . import aliases, auth, sync  # noqa: F401  (registra os modelos e as rotas)
 
     app.register_blueprint(auth.bp)
     app.register_blueprint(sync.bp)
+    app.register_blueprint(aliases.bp)
 
     frontend_dir = Path(os.environ.get("FRONTEND_DIR", FRONTEND_DIR))
 
