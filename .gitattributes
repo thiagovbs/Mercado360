@@ -1,0 +1,54 @@
+# Fim de linha.
+#
+# O projeto é editado no Windows (core.autocrlf=true converte para CRLF ao
+# escrever na árvore de trabalho) e executado em Linux, dentro do Docker e no
+# EliteDesk. Sem este arquivo, um arquivo que o git reescrevesse viraria CRLF e
+# poderia subir assim -- e CRLF quebra de verdade em shebang de script e em
+# instrução RUN de Dockerfile, com erro do tipo "/bin/sh^M: not found", que é
+# chato de diagnosticar porque não aparece no diff.
+#
+# A regra abaixo normaliza tudo que é texto para LF DENTRO do repositório,
+# independentemente de como cada máquina guarda na árvore de trabalho.
+* text=auto
+
+# Aqui o LF é obrigatório também na árvore de trabalho: estes arquivos podem ser
+# lidos por um Linux direto do checkout do Windows (bind mount, WSL, build
+# context do Docker), sem passar por um clone novo.
+Dockerfile      text eol=lf
+*.sh            text eol=lf
+*.py            text eol=lf
+*.yml           text eol=lf
+*.yaml          text eol=lf
+*.ini           text eol=lf
+*.mako          text eol=lf
+
+# Arquivos servidos ao navegador. O Service Worker compara bytes para decidir se
+# o cache mudou; manter o fim de linha estável evita invalidar a casca inteira
+# só porque alguém editou em outro sistema operacional.
+*.js            text eol=lf
+*.css           text eol=lf
+*.html          text eol=lf
+*.json          text eol=lf
+*.webmanifest   text eol=lf
+*.md            text eol=lf
+
+# Scripts do Windows precisam de CRLF.
+*.bat           text eol=crlf
+*.cmd           text eol=crlf
+*.ps1           text eol=crlf
+
+# Binários: o git nunca deve tentar converter nada aqui.
+*.png           binary
+*.jpg           binary
+*.jpeg          binary
+*.gif           binary
+*.ico           binary
+*.woff          binary
+*.woff2         binary
+*.ttf           binary
+*.otf           binary
+*.pdf           binary
+*.db            binary
+
+# No diff do GitHub, esconde o que é gerado ou é fonte original, não código.
+frontend/fonts/*   linguist-vendored
