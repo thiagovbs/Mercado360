@@ -370,7 +370,11 @@ nota, que é por onde a chave entra, ainda não foi construído.
 
 ### O que já se sabe sobre a captura da nota
 
-Duas restrições levantadas antes de escrever qualquer linha de captura:
+**A leitura tem de ser automática, vinda da própria NFC-e.** Transcrever a nota
+à mão está descartado — é decisão do dono do projeto, não preferência de
+implementação. Qualquer desenho que peça digitação de itens já nasce fora.
+
+Três restrições levantadas antes de escrever qualquer linha de captura:
 
 - **A câmera ao vivo não funciona no app instalado.** `getUserMedia` é
   bloqueado em modo standalone no iOS ([bug 185448 do
@@ -381,8 +385,21 @@ Duas restrições levantadas antes de escrever qualquer linha de captura:
   não usa `getUserMedia` — e ainda precisa ser testado no aparelho.
 - **A consulta da SEFAZ-RJ mudou de endereço.** Desde 19/12/2023 o QR aponta
   para `consultadfe.fazenda.rj.gov.br/consultaNFCe/QRCode`. Se houver CAPTCHA
-  ou bloqueio a acesso automatizado, o caminho é entrada manual — o documento
-  é explícito em não contornar proteção.
+  ou bloqueio a acesso automatizado, para por aí: o documento é explícito em
+  não contornar proteção.
+- **A consulta pode devolver só o resumo.** O documento já avisava que o QR
+  "não necessariamente" traz todos os itens, e há indício de que no RJ seja
+  esse o caso: existe API comercial vendendo exatamente essa consulta sob o
+  nome *NFC-e **Resumida***. Se confirmado, gasto por período funciona e
+  **gasto por item não sai do QR** — restariam OCR do papel ou o XML, as duas
+  bem mais caras.
+
+Esse último ponto é o que trava o modelo de dados: `receipts` e `receipt_items`
+não se desenham sem saber se os itens chegam. Para resolver basta **um link de
+QR Code de nota real** — o link, não a chave impressa, porque ele carrega um
+hash que não se inventa e a chave sozinha cai na consulta manual. Com ele, uma
+única busca responde a pergunta. Até lá, o lançamento de nota está parado de
+propósito.
 
 ---
 
