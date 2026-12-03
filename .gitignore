@@ -17,3 +17,9 @@ Thumbs.db
 # SQLite de desenvolvimento
 backend/dev.db
 backend/instance/
+
+# Certificados da rede local. A chave da CA (ca.key) assina certificado que os
+# aparelhos da familia confiam -- se ela vazar, quem a tiver consegue se passar
+# por qualquer site para esses aparelhos. Nunca entra no repositorio, que alias
+# e publico. Gere os seus com scripts/make-local-ca.sh.
+certs/

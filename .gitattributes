@@ -21,6 +21,7 @@ Dockerfile      text eol=lf
 *.yaml          text eol=lf
 *.ini           text eol=lf
 *.mako          text eol=lf
+*.conf          text eol=lf
 
 # Arquivos servidos ao navegador. O Service Worker compara bytes para decidir se
 # o cache mudou; manter o fim de linha estável evita invalidar a casca inteira

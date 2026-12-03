@@ -29,8 +29,13 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 docker compose up -d --build
 ```
 
-A aplicação sobe em `http://localhost:8360`. O container da API roda as
-migrations no boot. O PostgreSQL **não** é exposto fora da rede do compose.
+A aplicação sobe em `http://localhost:8360`, **presa ao loopback**. O container
+da API roda as migrations no boot. O PostgreSQL **não** é exposto fora da rede
+do compose.
+
+Isso basta para mexer no projeto, e **não** basta para a família usar: sem
+HTTPS o Service Worker não registra e não há offline. Para pôr no ar de
+verdade, veja [HTTPS na rede de casa](#https-na-rede-de-casa).
 
 Para usar um PostgreSQL já existente em vez do container: aponte o
 `DATABASE_URL` do `.env` para ele e remova o serviço `postgres` do
@@ -59,6 +64,85 @@ famílias e os cenários de conflito descritos abaixo.
 
 ---
 
+## HTTPS na rede de casa
+
+**Sem HTTPS não existe offline.** O Service Worker — que é o que faz a lista
+abrir com o servidor desligado — só é registrado pelo navegador em contexto
+seguro. Em `http://192.168.1.50:8360` o Safari recusa o registro e a aplicação
+vira um site comum: abre com rede, não abre sem.
+
+Nenhuma autoridade pública emite certificado para um IP da rede local, então a
+casa tem a sua própria autoridade. São quatro passos, feitos uma vez.
+
+### 1. Fixe o endereço do servidor
+
+No roteador, reserve o IP do EliteDesk por DHCP. O certificado é emitido para
+endereços específicos; se o IP mudar, ele deixa de valer e tudo precisa ser
+refeito.
+
+### 2. Gere a autoridade e o certificado
+
+No servidor, com o IP reservado em mãos:
+
+```sh
+./scripts/make-local-ca.sh 192.168.1.50
+```
+
+Passe **todos** os endereços pelos quais a aplicação será acessada. O navegador
+compara o que foi digitado na barra com a lista do certificado, e endereço de
+fora da lista é recusado mesmo com a autoridade confiada:
+
+```sh
+./scripts/make-local-ca.sh 192.168.1.50 mercado360.local
+```
+
+Aparecem quatro arquivos em `certs/`. O que vai para os aparelhos é o
+**`ca.crt`**; as duas chaves (`ca.key`, `server.key`) não saem do servidor e
+estão no `.gitignore` — este repositório é público.
+
+### 3. Suba com o proxy
+
+Descomente `COMPOSE_PROFILES=https` no `.env` e:
+
+```sh
+docker compose up -d
+```
+
+Entra um nginx que termina o TLS e repassa para o gunicorn. A porta da API
+deixa de ser publicada na rede: pela LAN só se chega por HTTPS, e quem digitar
+o endereço sem `https://` é redirecionado.
+
+### 4. Instale o `ca.crt` em cada aparelho
+
+Mande o arquivo para o aparelho (e-mail, AirDrop, pendrive — ele não é
+secreto).
+
+**iPhone e iPod (iOS):** abra o arquivo e aceite baixar o perfil. Depois vá em
+**Ajustes → Geral → VPN e Gerenciamento de Dispositivo**, toque no perfil e
+**Instalar**. Falta o passo que quase todo mundo esquece, e sem ele nada
+funciona: **Ajustes → Geral → Sobre → Ajustes de Confiança do Certificado**, e
+ligue a chave do "Mercado360 CA Local".
+
+**Android:** **Configurações → Segurança → Criptografia e credenciais →
+Instalar um certificado → Certificado CA**. O sistema avisa que a rede pode ser
+monitorada; é o aviso padrão para qualquer autoridade instalada à mão.
+
+Feito isso, abra `https://192.168.1.50` no aparelho, entre na conta e use
+**Compartilhar → Adicionar à Tela de Início**. Abra uma vez pelo ícone novo
+**ainda com rede**: no iOS o atalho da tela de início tem armazenamento
+separado do Safari, e é nessa primeira abertura que o Service Worker baixa a
+casca para dentro dele. Só depois disso o modo offline está valendo.
+
+### Renovação
+
+O certificado do servidor vale 820 dias — de propósito abaixo do limite de 825
+que o iOS 13+ e o Chrome impõem. A autoridade vale 10 anos. Quando o
+certificado vencer, rode o script de novo: ele **reaproveita** a autoridade
+existente, então ninguém precisa reinstalar perfil nenhum. Basta reiniciar o
+proxy.
+
+---
+
 ## Como a família usa
 
 1. A primeira pessoa cria a conta. Isso já cria a família e a lista padrão.
@@ -66,7 +150,8 @@ famílias e os cenários de conflito descritos abaixo.
 3. A segunda pessoa cria a conta informando esse código — passa a ver e editar a
    mesma lista.
 4. No iPhone/iPod: botão Compartilhar → "Adicionar à Tela de Início". No Android:
-   menu do Chrome → "Instalar aplicativo".
+   menu do Chrome → "Instalar aplicativo". Antes disso, o `ca.crt` precisa estar
+   instalado no aparelho — veja [HTTPS na rede de casa](#https-na-rede-de-casa).
 
 Depois que todo mundo estiver cadastrado, feche o cadastro público trocando
 `ALLOW_REGISTRATION=false` no `.env` e reiniciando a API. Quem já tem conta
@@ -82,7 +167,8 @@ quantidade.
 ## Decisões que o documento deixou em aberto
 
 O documento listava quatro decisões pendentes. Três precisavam de resposta para
-o código existir; a quarta não.
+o código existir. A quarta — acesso externo — parecia não precisar, e acabou
+decidida pelo aparelho: o iPod não roda o cliente que a opção preferida exigia.
 
 ### Política de conflitos: last-writer-wins por campo, exclusão terminal
 
@@ -123,12 +209,26 @@ Nada é marcado como comprado automaticamente. Quando a importação fiscal entr
 na fila, a aplicação diz quantas são e que elas serão descartadas, e espera a
 confirmação.
 
-### Acesso externo (Tailscale × URL pública) — continua em aberto
+### Acesso externo: nenhum — só a rede de casa
 
-Não é decisão de código: a aplicação é uma origem HTTPS qualquer e funciona dos
-dois jeitos. O que o código assume é que o servidor **vai** ficar fora do ar
-(o EliteDesk desliga por rotina), e por isso a lista continua inteiramente
-utilizável nesse período.
+Resolvido, e de um jeito que o documento não previa: **Tailscale não serve
+aqui**. O aplicativo exige iOS 15, e o iPod Touch 6 parou no iOS 12.5.8. O
+aparelho que é o alvo do projeto é justamente o que não consegue entrar na VPN.
+
+A escolha foi ficar na rede de casa, com certificado próprio (seção acima).
+Nada da aplicação fica acessível pela internet e nenhum aparelho precisa de
+cliente de VPN.
+
+O que se perde: estando no mercado, o iPod não recebe o item que alguém
+adicionou de casa há dez minutos. O que **não** se perde é o uso da lista — ela
+está inteira no aparelho, aceita alteração offline e sincroniza ao voltar para
+o Wi-Fi de casa. Para uma lista de compras, quem sai de casa já sai com ela
+pronta, e essa troca sai barata.
+
+Se um dia a sincronização de fora virar necessidade, o caminho que funciona com
+iOS 12 é um túnel público (Tailscale Funnel ou equivalente), com o Tailscale
+instalado **só no servidor** — e aí a aplicação passa a ser alcançável da
+internet, com a autenticação como única barreira.
 
 ---
 
@@ -215,6 +315,13 @@ escrita. É o único ponto de fronteira entre famílias.
 - A persistência real do armazenamento no Safari — se o sistema limpa e quando —
   continua sendo o maior risco do projeto, exatamente como o documento aponta.
   A tela de Ajustes diz o que sabe e não promete o que não dá para cumprir.
+- **O certificado local não foi exercitado num navegador.** A cadeia foi
+  verificada com `openssl s_client` (válida contra a CA, TLS 1.2 e 1.3), o
+  `sw.js` chega pelo proxy byte a byte igual ao do repositório, com
+  `Content-Type: text/javascript` e `Service-Worker-Allowed: /`. Mas o registro
+  do Service Worker em si não rodou: o navegador usado no desenvolvimento não
+  confia na CA local e recusa a conexão — que é exatamente o que o iPod faz
+  antes de instalar o perfil. A prova real é instalar o `ca.crt` num aparelho.
 - Backup e restauração do banco ainda não foram testados.
 - O lock de linha (`SELECT ... FOR UPDATE`) não é exercitado pelos testes, que
   rodam em SQLite. Vale um teste manual com dois aparelhos sincronizando ao
@@ -249,6 +356,10 @@ frontend/
     sync.js         motor de sincronização
     ui.js           renderização
     app.js          boot, sessão, tema
+nginx/
+  mercado360.conf   terminação TLS para a rede de casa (perfil "https")
 scripts/
   make_icons.py     gera os ícones da PWA sem dependência de imagem
+  make-local-ca.sh  gera a CA da casa e o certificado do servidor
+certs/              gerado pelo script; fora do git (contém chaves privadas)
 ```
