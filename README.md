@@ -344,6 +344,30 @@ GET    /api/v1/households/<id>/aliases        lista o que a família ensinou
 DELETE /api/v1/households/<id>/aliases/<id>   esquece uma associação errada
 ```
 
+### A chave de acesso
+
+`app/access_key.py` lê os 44 dígitos e confere o dígito verificador antes de a
+nota virar registro. Serve a duas coisas: pegar erro de digitação na hora —
+quem digita 44 dígitos erra — e identificar a nota, já que a chave é única por
+documento e é por ela que se descobre que uma nota já foi lançada.
+
+A chave carrega estado, mês, CNPJ do emitente, modelo, série e número, e o
+módulo devolve esses campos mesmo quando o verificador não fecha: mostrar
+"isso aqui diz nota do RJ, de dezembro" ajuda a pessoa a achar o dígito errado.
+
+O cálculo foi conferido contra os casos de teste da
+[`nfelib`](https://github.com/rednaxelbr/nfelib) e contra a implementação do
+crate [`dfe`](https://docs.rs/crate/dfe/0.5.1/source/src/nfe/common/chave_acesso.rs).
+Sem uma chave sabidamente boa vinda de fora, um validador de dígito verificador
+só prova que concorda consigo mesmo.
+
+Uma limitação é deliberada: **chave com letra é recusada.** O CNPJ alfanumérico
+mantém as 44 posições, mas muda o cálculo do verificador. Aplicar a regra antiga
+declararia inválida uma chave boa, o que é pior que recusar dizendo o motivo.
+
+**Ainda não tem quem chame.** O módulo existe e está testado; o lançamento de
+nota, que é por onde a chave entra, ainda não foi construído.
+
 ### O que já se sabe sobre a captura da nota
 
 Duas restrições levantadas antes de escrever qualquer linha de captura:
@@ -403,10 +427,14 @@ escrita. É o único ponto de fronteira entre famílias.
   de conflito ganha ou perde — continua exercitada só pelos testes.
 - **Offline cobriu inclusão.** Marcar, editar e remover sem rede seguem a mesma
   fila e o mesmo caminho da inclusão, mas não foram exercitados no aparelho.
-- **Os limiares da associação fiscal são chutes informados.** Nenhuma nota
-  fiscal real passou pelo código. O documento pede calibração com notas reais,
-  e os testes fixam o comportamento esperado, não a precisão contra dados de
-  verdade.
+- **Os limiares da associação fiscal são chutes informados.** Uma NFC-e real
+  teve as descrições passadas pelo motor, que acertou os três itens — mas três
+  itens de uma nota não calibram limiar. O documento pede calibração com notas
+  reais, e os testes fixam o comportamento esperado, não a precisão contra
+  dados de verdade.
+- **O caminho do GTIN nunca viu dado real.** A nota que passou pelo motor trazia
+  código interno de loja, não GTIN. A associação por código de barras só foi
+  exercitada pelos testes.
 - A persistência real do armazenamento no Safari — se o sistema limpa e quando —
   continua sendo o maior risco do projeto, exatamente como o documento aponta.
   A tela de Ajustes diz o que sabe e não promete o que não dá para cumprir.
@@ -427,13 +455,14 @@ backend/
     models.py       users, households, listas, itens, operações
     merge.py        REGRA DE CONFLITO (gêmeo de frontend/js/merge.js)
     matching.py     associa descrição fiscal a item genérico
+    access_key.py   lê e confere a chave de acesso da NF-e/NFC-e
     aliases.py      endpoints de sugestão e aprendizado
     changes.py      cursor de sincronização por família
     security.py     senha, token, isolamento por família
     auth.py         cadastro, login, convite, membros, listas
     sync.py         POST /api/v1/sync
   migrations/       Alembic
-  tests/            60 testes
+  tests/            75 testes
 frontend/
   index.html        casca + sprite de ícones
   sw.js             Service Worker
