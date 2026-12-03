@@ -3,6 +3,11 @@
 Lista de compras da família que funciona sem internet, sincroniza sozinha quando
 a conexão volta e roda num iPod Touch de 2015.
 
+**Isso foi verificado no aparelho.** Com o iPod sem rede, a aplicação abriu,
+aceitou itens novos e, ao reconectar, sincronizou tudo sozinha. O certificado
+local da rede de casa é aceito pelo Safari 12, e a aplicação ter aberto sem
+rede prova que o Service Worker registrou e guardou a casca.
+
 Implementação das **fases 1 e 2** do documento [Gestao de Compras.md](Gestao%20de%20Compras.md):
 fundação (Docker, PostgreSQL, autenticação, grupo familiar, PWA instalável) e
 lista compartilhada offline-first com fila de operações e resolução de conflitos.
@@ -392,10 +397,12 @@ escrita. É o único ponto de fronteira entre famílias.
 
 ## O que ainda não foi verificado
 
-- **O teste offline no iPod ainda não foi feito.** O aparelho (iPod Touch 6,
-  iOS 12.5.8) já roda a aplicação: o certificado local é aceito, a PWA está na
-  tela de início e o login funciona. Falta o critério de aceite que dá sentido
-  ao projeto — abrir sem rede, alterar, e sincronizar ao voltar.
+- **Só um aparelho foi testado.** O iPod Touch 6 (iOS 12.5.8) passou no teste
+  offline; o celular que vai usar a lista junto com ele ainda não foi
+  configurado. Edição simultânea em dois aparelhos reais — que é onde a regra
+  de conflito ganha ou perde — continua exercitada só pelos testes.
+- **Offline cobriu inclusão.** Marcar, editar e remover sem rede seguem a mesma
+  fila e o mesmo caminho da inclusão, mas não foram exercitados no aparelho.
 - **Os limiares da associação fiscal são chutes informados.** Nenhuma nota
   fiscal real passou pelo código. O documento pede calibração com notas reais,
   e os testes fixam o comportamento esperado, não a precisão contra dados de
@@ -403,13 +410,6 @@ escrita. É o único ponto de fronteira entre famílias.
 - A persistência real do armazenamento no Safari — se o sistema limpa e quando —
   continua sendo o maior risco do projeto, exatamente como o documento aponta.
   A tela de Ajustes diz o que sabe e não promete o que não dá para cumprir.
-- **O certificado local não foi exercitado num navegador.** A cadeia foi
-  verificada com `openssl s_client` (válida contra a CA, TLS 1.2 e 1.3), o
-  `sw.js` chega pelo proxy byte a byte igual ao do repositório, com
-  `Content-Type: text/javascript` e `Service-Worker-Allowed: /`. Mas o registro
-  do Service Worker em si não rodou: o navegador usado no desenvolvimento não
-  confia na CA local e recusa a conexão — que é exatamente o que o iPod faz
-  antes de instalar o perfil. A prova real é instalar o `ca.crt` num aparelho.
 - Backup e restauração do banco ainda não foram testados.
 - O lock de linha (`SELECT ... FOR UPDATE`) não é exercitado pelos testes, que
   rodam em SQLite. Vale um teste manual com dois aparelhos sincronizando ao
