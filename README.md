@@ -114,8 +114,16 @@ o endereço sem `https://` é redirecionado.
 
 ### 4. Instale o `ca.crt` em cada aparelho
 
-Mande o arquivo para o aparelho (e-mail, AirDrop, pendrive — ele não é
-secreto).
+No aparelho, abra **`http://192.168.40.10/ca.crt`** no navegador, trocando pelo
+IP do seu servidor. O proxy serve esse arquivo em texto claro de propósito: é
+circular buscar por HTTPS justamente o certificado que falta para confiar no
+HTTPS. O `ca.crt` é a parte pública da autoridade — o segredo é o `ca.key`, que
+nunca sai do servidor.
+
+Copiar o arquivo para dentro do aparelho por outros meios (SSH, pendrive) **não
+instala nada**: o iOS só adiciona uma autoridade quando o arquivo é *aberto*
+por um app do sistema. Se preferir não usar a URL, mande por e-mail e toque no
+anexo — tem o mesmo efeito.
 
 **iPhone e iPod (iOS):** abra o arquivo e aceite baixar o perfil. Depois vá em
 **Ajustes → Geral → VPN e Gerenciamento de Dispositivo**, toque no perfil e

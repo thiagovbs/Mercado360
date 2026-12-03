@@ -58,6 +58,9 @@ services:
     volumes:
       - ./nginx/mercado360.conf:/etc/nginx/conf.d/default.conf:ro
       - ./certs/server.crt:/etc/nginx/certs/server.crt:ro
+      # Montado para ser SERVIDO em http://<ip>/ca.crt, nao para o TLS: e
+      # assim que um aparelho novo da casa pega a autoridade.
+      - ./certs/ca.crt:/etc/nginx/certs/ca.crt:ro
       - ./certs/server.key:/etc/nginx/certs/server.key:ro
     ports:
       - "${HTTP_PORT:-80}:80"
