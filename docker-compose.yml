@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: mercado360-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mercado360}
+      POSTGRES_USER: ${POSTGRES_USER:-mercado360}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mercado360} -d ${POSTGRES_DB:-mercado360}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Sem "ports": o banco nao e exposto fora da rede do compose.
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: mercado360-api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?defina DATABASE_URL no .env}
+      SECRET_KEY: ${SECRET_KEY:?defina SECRET_KEY no .env}
+      TOKEN_TTL_DAYS: ${TOKEN_TTL_DAYS:-90}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    # Durante o desenvolvimento, descomente para editar o frontend sem rebuild:
+    # volumes:
+    #   - ./frontend:/app/frontend:ro
+    ports:
+      - "${APP_PORT:-8360}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

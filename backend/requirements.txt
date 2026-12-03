@@ -1,0 +1,13 @@
+Flask==3.1.0
+# 2.1.x e necessario para rodar em Python 3.14 (2.0.x quebra na inspecao de
+# anotacoes `X | None`). A imagem Docker usa 3.12, mas o dev local pode ser 3.14.
+SQLAlchemy==2.1.9
+Flask-SQLAlchemy==3.1.1
+alembic==1.14.0
+psycopg[binary]==3.2.3
+PyJWT==2.10.1
+gunicorn==23.0.0
+python-dotenv==1.0.1
+
+# Testes
+pytest==8.3.4

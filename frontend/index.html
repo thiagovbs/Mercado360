@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<!-- viewport-fit=cover + env(safe-area-inset-*) no CSS: o conteudo não fica
+     embaixo da barra de gestos nos aparelhos modernos, e no iPod não muda nada. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Lista de compras da família, funciona sem internet.">
+<meta name="theme-color" content="#F4F1EA">
+
+<!-- iOS 12 não usa o manifest para a tela de início: precisa destas meta tags. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Mercado360">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+
+<title>Mercado360</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- Sprite de ícones: inline para não custar uma requisição a mais e funcionar
+     offline desde a primeira abertura. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-check" viewBox="0 0 24 24">
+    <path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="3.4"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-basket" viewBox="0 0 24 24">
+    <path d="M3 9h18l-1.6 9.2a2 2 0 0 1-2 1.8H6.6a2 2 0 0 1-2-1.8L3 9Z M8 9 10.5 3.5 M16 9 13.5 3.5"
+          fill="none" stroke="currentColor" stroke-width="1.9"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <!-- Controles deslizantes, não engrenagem: na barra de abas, uma engrenagem
+       de 20px fica identica ao ícone de sol do tema. -->
+  <symbol id="i-gear" viewBox="0 0 24 24">
+    <path d="M3 7h12M19 7h2M3 12h4M11 12h10M3 17h8M15 17h6"
+          fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+    <circle cx="17" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/>
+    <circle cx="9" cy="12" r="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/>
+    <circle cx="13" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.9"/>
+  </symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.9"/>
+    <path d="M12 1.8v2.4M12 19.8v2.4M22.2 12h-2.4M4.2 12H1.8M19.2 4.8l-1.7 1.7M6.5 17.5l-1.7 1.7M19.2 19.2l-1.7-1.7M6.5 6.5 4.8 4.8"
+          fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24">
+    <path d="M20.5 14.3A8.6 8.6 0 0 1 9.7 3.5a8.6 8.6 0 1 0 10.8 10.8Z"
+          fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+  </symbol>
+</svg>
+
+<div class="app" id="app">
+  <header class="topbar" id="topbar" hidden>
+    <h1 class="wordmark">Mercado<span>360</span></h1>
+    <div class="topbar-actions">
+      <button type="button" class="status" id="status" data-state="idle"
+              aria-live="polite" title="Sincronizar agora">
+        <span class="dot"></span><span id="status-text">Iniciando</span>
+      </button>
+      <button type="button" class="icon-btn" id="theme-toggle" aria-label="Alternar tema claro e escuro">
+        <svg aria-hidden="true"><use xlink:href="#i-sun" href="#i-sun"></use></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="view" id="view" role="main"></main>
+
+  <nav class="tabbar" id="tabbar" role="tablist" aria-label="Secoes" hidden>
+    <button type="button" class="tab" id="tab-list" role="tab" aria-selected="true" data-view="list">
+      <svg aria-hidden="true"><use xlink:href="#i-basket" href="#i-basket"></use></svg>
+      Lista
+    </button>
+    <button type="button" class="tab" id="tab-settings" role="tab" aria-selected="false" data-view="settings">
+      <svg aria-hidden="true"><use xlink:href="#i-gear" href="#i-gear"></use></svg>
+      Ajustes
+    </button>
+  </nav>
+</div>
+
+<div id="sheet-root"></div>
+<div id="toast-root" aria-live="polite"></div>
+
+<script src="js/merge.js"></script>
+<script src="js/storage.js"></script>
+<script src="js/api.js"></script>
+<script src="js/store.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

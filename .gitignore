@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.env.local
+*.log
+.pytest_cache/
+.coverage
+htmlcov/
+postgres-data/
+backups/
+.DS_Store
+Thumbs.db
+
+# SQLite de desenvolvimento
+backend/dev.db
+backend/instance/
