@@ -187,6 +187,34 @@ class ShoppingItem(db.Model):
         }
 
 
+class BaseListItem(db.Model):
+    """Catálogo permanente por família. A exclusão é propagada pelo cursor."""
+
+    __tablename__ = "base_list_items"
+    __table_args__ = (
+        UniqueConstraint("household_id", "name_key", name="uq_base_list_name"),
+        Index("ix_base_list_household_seq", "household_id", "change_seq"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    household_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("households.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # NULL libera o nome para um novo cadastro ao remover o produto.
+    name_key: Mapped[str | None] = mapped_column(Text)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    change_seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    def public(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "deleted": self.deleted_at is not None,
+            "change_seq": self.change_seq,
+        }
+
+
 class SyncOperation(db.Model):
     """Registro de idempotência: uma operação enviada pelo cliente.
 

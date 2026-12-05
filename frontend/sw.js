@@ -12,19 +12,19 @@
  *    como se fosse novo, que e pior do que não ter resposta nenhuma.
  */
 
-var VERSION = 'm360-v2';
+var VERSION = 'm360-v3';
 var SHELL = [
   './',
   'index.html',
   'manifest.webmanifest',
-  'css/app.css',
+  'css/app.css?v=3',
   'js/merge.js',
   'js/storage.js',
   'js/api.js',
-  'js/store.js',
-  'js/sync.js',
-  'js/ui.js',
-  'js/app.js',
+  'js/store.js?v=3',
+  'js/sync.js?v=3',
+  'js/ui.js?v=3',
+  'js/app.js?v=3',
   'fonts/archivo-latin-400.woff2',
   'fonts/archivo-latin-600.woff2',
   'fonts/archivo-latin-800.woff2',
@@ -36,13 +36,8 @@ var SHELL = [
 self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(VERSION).then(function (cache) {
-      // addAll falha inteiro se um arquivo faltar; pedimos um a um para que um
-      // ícone ausente não impeca a aplicação de abrir offline.
-      return Promise.all(
-        SHELL.map(function (url) {
-          return cache.add(url)['catch'](function () { return null; });
-        })
-      );
+      // Ativa a versão nova somente com todos os arquivos disponíveis offline.
+      return cache.addAll(SHELL);
     }).then(function () {
       return self.skipWaiting();
     })
@@ -54,7 +49,7 @@ self.addEventListener('activate', function (event) {
     caches.keys().then(function (keys) {
       return Promise.all(
         keys.map(function (key) {
-          return key === VERSION ? null : caches['delete'](key);
+          return key !== VERSION && key.indexOf('m360-') === 0 ? caches['delete'](key) : null;
         })
       );
     }).then(function () {

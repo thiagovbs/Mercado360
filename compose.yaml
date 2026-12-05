@@ -1,0 +1,50 @@
+# Produção com PostgreSQL compartilhado. DATABASE_URL aponta para o banco Mercado360.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: mercado360-api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?defina DATABASE_URL no .env}
+      SECRET_KEY: ${SECRET_KEY:?defina SECRET_KEY no .env}
+      TOKEN_TTL_DAYS: ${TOKEN_TTL_DAYS:-90}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    # Durante o desenvolvimento, descomente para editar o frontend sem rebuild:
+    # volumes:
+    #   - ./frontend:/app/frontend:ro
+    # Preso ao loopback de proposito: na rede de casa o acesso e pelo proxy, em
+    # HTTPS. Com esta porta aberta na LAN daria para abrir a aplicacao em texto
+    # claro -- e ai o navegador recusa o Service Worker (fim do offline, que e
+    # a razao de ser disto) e a senha de login atravessa o Wi-Fi em claro.
+    #
+    # Os DOIS loopbacks porque "localhost" resolve para ::1 antes de 127.0.0.1
+    # na maioria dos navegadores. Publicando so em IPv4 a pagina ate abre, mas
+    # a busca do sw.js falha e o Service Worker nao registra.
+    ports:
+      - "127.0.0.1:${APP_PORT:-8360}:8000"
+      - "[::1]:${APP_PORT:-8360}:8000"
+
+  # Terminacao TLS para a rede de casa. So sobe com o perfil "https" ligado:
+  #   COMPOSE_PROFILES=https no .env, ou  docker compose --profile https up -d
+  # Sem isso, "docker compose up" continua subindo so banco e API, como antes,
+  # o que mantem o desenvolvimento em localhost funcionando sem certificado.
+  proxy:
+    image: nginx:1.27-alpine
+    container_name: mercado360-proxy
+    restart: unless-stopped
+    profiles: ["https"]
+    volumes:
+      - ./nginx/mercado360.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs/server.crt:/etc/nginx/certs/server.crt:ro
+      # Montado para ser SERVIDO em http://<ip>/ca.crt, nao para o TLS: e
+      # assim que um aparelho novo da casa pega a autoridade.
+      - ./certs/ca.crt:/etc/nginx/certs/ca.crt:ro
+      - ./certs/server.key:/etc/nginx/certs/server.key:ro
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    depends_on:
+      - api

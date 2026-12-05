@@ -492,6 +492,174 @@
 
   /* ----------------------------------------------------------- tela ajustes */
 
+  var baseScreen = null;
+
+  function renderBase() {
+    setChrome(true);
+    selectTab('base');
+    removeComposer();
+    var view = byId('view');
+    var store = global.M360Store;
+    var household = store.getState().household_id;
+    if (!baseScreen || baseScreen.root.parentNode !== view || baseScreen.household !== household) {
+      clear(view);
+      view.className = 'view view--settings';
+      baseScreen = makeBaseScreen(store, household);
+      view.appendChild(baseScreen.root);
+    }
+    baseScreen.refresh();
+  }
+
+  function makeBaseScreen(store, household) {
+    var selected = Object.create(null);
+    var search = el('input', { id: 'base-search', type: 'search', autocomplete: 'off' });
+    var add = el('button', { type: 'button', className: 'btn', text: 'Novo produto' });
+    var paste = el('button', { type: 'button', className: 'btn', text: 'Importar texto' });
+    var send = el('button', { type: 'button', className: 'btn btn--primary' });
+    var rows = el('ul', { className: 'base-rows' });
+    var empty = el('p', { className: 'note' });
+    var error = el('p', { className: 'note', role: 'status' });
+    var root = el('section', { className: 'card base-card' }, [
+      el('h2', { text: 'Lista Base' }),
+      el('div', { className: 'field' }, [
+        el('label', { 'for': 'base-search', text: 'Buscar produto' }), search
+      ]),
+      el('div', { className: 'base-actions' }, [add, paste]),
+      send, error, empty, rows
+    ]);
+
+    function updateButton() {
+      var count = Object.keys(selected).length;
+      send.disabled = !count || !store.getState().list_id;
+      send.textContent = count ? 'Adicionar à lista atual (' + count + ')' : 'Adicionar à lista atual';
+    }
+
+    function redraw(items, names) {
+      var query = store.nameKey(search.value);
+      var shown = 0;
+      clear(rows);
+      items.forEach(function (item) {
+        var key = store.nameKey(item.name);
+        if (key.indexOf(query) === -1) { return; }
+        shown += 1;
+        var check = el('input', { type: 'checkbox' });
+        check.disabled = !!names[key];
+        check.checked = !!selected[item.id];
+        check.addEventListener('change', function () {
+          if (check.checked) {
+            selected[item.id] = true;
+          } else {
+            delete selected[item.id];
+          }
+          updateButton();
+        }, false);
+
+        var edit = el('button', {
+          type: 'button', className: 'btn', text: 'Editar',
+          'aria-label': 'Editar ' + item.name
+        });
+        edit.addEventListener('click', function () { openBaseForm(store, item, false); }, false);
+        rows.appendChild(el('li', {}, [
+          el('label', { className: 'base-choice' }, [
+            check, el('span', { text: item.name + (check.disabled ? ' (na lista atual)' : '') })
+          ]),
+          edit
+        ]));
+      });
+      empty.hidden = !!shown;
+      empty.textContent = query ? 'Nenhum produto encontrado.' : 'A Lista Base está vazia.';
+    }
+
+    function refresh() {
+      var items = store.visibleBaseItems();
+      var names = store.shoppingNames();
+      var available = Object.create(null);
+      items.forEach(function (item) {
+        if (!names[store.nameKey(item.name)]) { available[item.id] = true; }
+      });
+      Object.keys(selected).forEach(function (id) {
+        if (!available[id]) { delete selected[id]; }
+      });
+      error.textContent = store.saveError() ? 'O aparelho não conseguiu gravar as alterações.' : '';
+      redraw(items, names);
+      updateButton();
+    }
+
+    search.addEventListener('input', refresh, false);
+    add.addEventListener('click', function () { openBaseForm(store, null, false); }, false);
+    paste.addEventListener('click', function () { openBaseForm(store, null, true); }, false);
+    send.addEventListener('click', function () {
+      var count = store.addBaseSelection(selected);
+      selected = Object.create(null);
+      updateButton();
+      if (count) {
+        global.M360Sync.nudge();
+        handlers.showView('list');
+        toast(count === 1 ? '1 produto adicionado' : count + ' produtos adicionados');
+      }
+    }, false);
+
+    return { root: root, household: household, refresh: refresh };
+  }
+
+  function openBaseForm(store, item, importing) {
+    var input = importing
+      ? el('textarea', { id: 'base-name', rows: 7, required: true })
+      : el('input', { id: 'base-name', type: 'text', value: item ? item.name : '', required: true });
+    var error = el('p', { className: 'note', role: 'alert' });
+    var cancel = el('button', { type: 'button', className: 'btn', text: 'Cancelar' });
+    var save = el('button', {
+      type: 'submit', className: 'btn btn--primary', text: importing ? 'Importar' : 'Salvar'
+    });
+    var actions = el('div', { className: 'base-actions' }, [save, cancel]);
+    var household = store.getState().household_id;
+
+    function edited(value) {
+      if (store.getState().household_id !== household) { closeSheet(); return; }
+      var problem = store.editBase(item.id, value);
+      if (problem) { error.textContent = problem; return; }
+      global.M360Sync.nudge();
+      closeSheet();
+    }
+
+    if (item) {
+      var remove = el('button', { type: 'button', className: 'btn btn--danger', text: 'Remover' });
+      remove.addEventListener('click', function () {
+        if (global.confirm('Remover “' + item.name + '” da Lista Base?')) { edited(null); }
+      }, false);
+      actions.appendChild(remove);
+    }
+
+    var form = el('form', {}, [
+      el('div', { className: 'field' }, [
+        el('label', { 'for': 'base-name', text: importing ? 'Cole um produto por linha' : 'Nome do produto' }),
+        input
+      ]),
+      error, actions
+    ]);
+    cancel.addEventListener('click', closeSheet, false);
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (store.getState().household_id !== household) { closeSheet(); return; }
+      if (item) { edited(input.value); return; }
+      var result = store.importBase(input.value);
+      if (!importing && !result.added) {
+        error.textContent = result.duplicate
+          ? 'Este produto já está na Lista Base.'
+          : 'Digite um nome de até 200 caracteres.';
+        return;
+      }
+      if (result.added) { global.M360Sync.nudge(); }
+      if (importing) {
+        toast('Adicionados: ' + result.added + ' · Repetidos: ' + result.duplicate +
+          ' · Inválidos: ' + result.invalid, !!result.invalid);
+      }
+      closeSheet();
+    }, false);
+
+    openSheet(importing ? 'Importar Lembretes' : item ? 'Editar produto' : 'Novo produto', [form]);
+  }
+
   function renderSettings(context) {
     setChrome(true);
     selectTab('settings');
@@ -699,6 +867,7 @@
     armListAnimation: armListAnimation,
     renderAuth: renderAuth,
     renderList: renderList,
+    renderBase: renderBase,
     renderSettings: renderSettings,
     removeComposer: removeComposer,
     setStatus: setStatus,

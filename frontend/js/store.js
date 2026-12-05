@@ -27,6 +27,7 @@
       list_id: null,
       cursor: 0,
       items: {},
+      base_items: {},
       ops: [],
       last_sync_at: null
     };
@@ -143,6 +144,11 @@
         state = snapshot;
         state.items = state.items || {};
         state.ops = state.ops || [];
+        if (!state.base_items) {
+          // Um cliente anterior podia avançar o cursor sem guardar a Lista Base.
+          state.base_items = {};
+          state.cursor = 0;
+        }
       }
       return state;
     });
@@ -215,7 +221,7 @@
 
   /* ------------------------------------------------------------- mutacoes */
 
-  function addItem(fields) {
+  function queueItem(fields, type) {
     var id = uuid();
     var clock = Merge.nowClock(deviceId());
     var item = Merge.emptyItem(id, state.list_id);
@@ -233,7 +239,7 @@
 
     enqueue({
       op_id: uuid(),
-      type: 'item.upsert',
+      type: type,
       entity_id: id,
       list_id: state.list_id,
       fields: payload,
@@ -241,6 +247,11 @@
       client_ts: clock.t
     });
 
+    return item;
+  }
+
+  function addItem(fields) {
+    var item = queueItem(fields, 'item.upsert');
     persist();
     notify();
     return item;
@@ -290,6 +301,113 @@
     return ids.length;
   }
 
+  function cleanName(name) {
+    return name.replace(/[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g, ' ')
+      .replace(/^ | $/g, '');
+  }
+
+  function nameKey(name) {
+    return cleanName(name).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]+/g, '');
+  }
+
+  function visibleBaseItems() {
+    var items = Object.create(null);
+    Object.keys(state.base_items).forEach(function (id) {
+      if (!state.base_items[id].deleted) { items[id] = state.base_items[id]; }
+    });
+    // A cópia do servidor permanece intacta. A fila reaplica as mudanças
+    // locais até a confirmação, inclusive após fechar e reabrir a PWA.
+    state.ops.forEach(function (op) {
+      var id = op.entity_id;
+      if (op.type === 'base.add' || (op.type === 'base.rename' && items[id])) {
+        items[id] = { id: id, name: op.fields.name };
+      } else if (op.type === 'base.delete') {
+        delete items[id];
+      }
+    });
+    return Object.keys(items).map(function (id) { return items[id]; }).sort(function (a, b) {
+      return a.name.localeCompare(b.name, 'pt-BR');
+    });
+  }
+
+  function queueBase(type, id, name) {
+    enqueue({
+      op_id: uuid(),
+      entity_id: id,
+      type: type,
+      fields: name ? { name: name } : undefined,
+      client_ts: Merge.isoNow()
+    });
+  }
+
+  function validName(name) {
+    var characters = name.replace(/[\ud800-\udbff][\udc00-\udfff]/g, '.');
+    return nameKey(name) && characters.length <= 200 && !/[\x00\ud800-\udfff]/.test(characters);
+  }
+
+  function importBase(text) {
+    var known = Object.create(null);
+    visibleBaseItems().forEach(function (item) { known[nameKey(item.name)] = true; });
+    var result = { added: 0, duplicate: 0, invalid: 0 };
+    text.split(/\r\n|[\n\r]/).forEach(function (line) {
+      var name = cleanName(line);
+      if (!name) { return; }
+      if (!validName(name)) {
+        result.invalid += 1;
+      } else if (known[nameKey(name)]) {
+        result.duplicate += 1;
+      } else {
+        queueBase('base.add', uuid(), name);
+        known[nameKey(name)] = true;
+        result.added += 1;
+      }
+    });
+    if (result.added) { persist(); notify(); }
+    return result;
+  }
+
+  function editBase(id, value) {
+    var items = visibleBaseItems();
+    if (!items.some(function (item) { return item.id === id; })) {
+      return 'Este produto já saiu da Lista Base.';
+    }
+    var name = value === null ? null : cleanName(value);
+    if (name !== null) {
+      if (!validName(name)) { return 'Digite um nome de até 200 caracteres.'; }
+      if (items.some(function (item) { return item.id !== id && nameKey(item.name) === nameKey(name); })) {
+        return 'Este produto já está na Lista Base.';
+      }
+    }
+    queueBase(name === null ? 'base.delete' : 'base.rename', id, name);
+    persist();
+    notify();
+    return null;
+  }
+
+  function shoppingNames() {
+    var names = Object.create(null);
+    var groups = visibleItems();
+    groups.open.concat(groups.done).forEach(function (item) {
+      names[nameKey(item.name)] = true;
+    });
+    return names;
+  }
+
+  function addBaseSelection(selected) {
+    if (!state.list_id) { return 0; }
+    var names = shoppingNames();
+    var added = 0;
+    visibleBaseItems().forEach(function (item) {
+      var key = nameKey(item.name);
+      if (!selected[item.id] || names[key]) { return; }
+      queueItem({ name: item.name }, 'item.add_from_base');
+      names[key] = true;
+      added += 1;
+    });
+    if (added) { persist(); notify(); }
+    return added;
+  }
+
   /* ---------------------------------------------------- resultado do sync */
 
   function pendingOps(limit) {
@@ -301,10 +419,15 @@
 
     var acked = {};
     var problems = [];
+    var discarded = Object.create(null);
     for (var i = 0; i < results.length; i++) {
       var result = results[i];
       if (!result || !result.op_id) { continue; }
       acked[result.op_id] = true;
+      if (result.discard_item) {
+        discarded[result.discard_item] = true;
+        delete state.items[result.discard_item];
+      }
       // "rejected" também sai da fila: reenviar não vai mudar o resultado.
       if (result.status === 'rejected') {
         problems.push(result);
@@ -313,7 +436,8 @@
 
     var remaining = [];
     for (var j = 0; j < state.ops.length; j++) {
-      if (!acked[state.ops[j].op_id]) {
+      if (!acked[state.ops[j].op_id] &&
+          !(state.ops[j].type.indexOf('item.') === 0 && discarded[state.ops[j].entity_id])) {
         remaining.push(state.ops[j]);
       }
     }
@@ -329,6 +453,13 @@
       var merged = Merge.applyRemote(state.items[remote.id], remote);
       state.items[remote.id] = merged;
     }
+    (changes.base_items || []).forEach(function (item) {
+      if (item.deleted) {
+        delete state.base_items[item.id];
+      } else {
+        state.base_items[item.id] = item;
+      }
+    });
     return items.length;
   }
 
@@ -416,6 +547,12 @@
     setCursor: setCursor,
     markSynced: markSynced,
 
-    visibleItems: visibleItems
+    visibleItems: visibleItems,
+    visibleBaseItems: visibleBaseItems,
+    nameKey: nameKey,
+    shoppingNames: shoppingNames,
+    importBase: importBase,
+    editBase: editBase,
+    addBaseSelection: addBaseSelection
   };
 })(this);

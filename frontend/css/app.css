@@ -1018,3 +1018,68 @@ button {
   .wordmark { font-size: 22px; }
   .view { padding-left: 24px; padding-right: 24px; }
 }
+
+/* Lista Base */
+.base-actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.base-actions .btn {
+  width: auto;
+  margin: 0 6px 6px 0;
+}
+
+.base-rows {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.base-rows li,
+.base-choice {
+  display: flex;
+  align-items: center;
+}
+
+.base-rows li {
+  justify-content: space-between;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.base-rows .btn {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 0 12px;
+}
+
+.base-choice {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--tap);
+  margin-right: 8px;
+  overflow-wrap: break-word;
+}
+
+.base-choice input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0 10px 0 0;
+}
+
+.base-choice span {
+  min-width: 0;
+}
+
+.field textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: inherit;
+}

@@ -21,7 +21,7 @@ def lock_household(household_id: str) -> Household:
     query = db.session.query(Household).filter_by(id=household_id)
     # SQLite (usado nos testes) não conhece SELECT ... FOR UPDATE, e la a
     # serializacao já vem do lock de escrita do próprio arquivo/conexão.
-    if db.session.bind is not None and db.session.bind.dialect.name != "sqlite":
+    if db.session.get_bind().dialect.name != "sqlite":
         query = query.with_for_update()
     household = query.first()
     if household is None:

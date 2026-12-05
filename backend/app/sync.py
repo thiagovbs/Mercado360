@@ -15,16 +15,18 @@ from __future__ import annotations
 
 from flask import Blueprint, current_app, jsonify, request
 
+from .base_list import apply_base_operation, clean_name, name_key
 from .changes import lock_household, next_change_seq
 from .errors import BadRequest
 from .extensions import db
 from .merge import delete_item, iso_now, merge_item
-from .models import ShoppingItem, ShoppingList, SyncOperation, utcnow
+from .models import BaseListItem, ShoppingItem, ShoppingList, SyncOperation, utcnow
 from .security import current_user, login_required, require_membership
 
 bp = Blueprint("sync", __name__, url_prefix="/api/v1")
 
-SUPPORTED_OPS = {"item.upsert", "item.delete"}
+BASE_OPS = {"base.add", "base.rename", "base.delete"}
+SUPPORTED_OPS = BASE_OPS | {"item.upsert", "item.delete", "item.add_from_base"}
 
 
 @bp.post("/sync")
@@ -67,9 +69,8 @@ def sync():
         _apply_operation(op, household, lists, device_id, user.id) for op in operations
     ]
 
-    db.session.commit()
-
     changes, next_cursor, has_more = _collect_changes(household, cursor)
+    db.session.commit()
 
     return jsonify(
         {
@@ -92,20 +93,28 @@ def _apply_operation(op, household, lists, device_id, user_id) -> dict:
 
     if not op_id or not entity_id:
         return {"op_id": op_id or None, "status": "rejected", "reason": "op_id e entity_id são obrigatorios"}
+    if len(op_id) > 36 or len(entity_id) > 36 or "\x00" in op_id + entity_id:
+        return {"op_id": op_id, "status": "rejected", "reason": "identificador inválido"}
     if op_type not in SUPPORTED_OPS:
         return {"op_id": op_id, "status": "rejected", "reason": f"tipo não suportado: {op_type}"}
 
     # Idempotência: já vimos esta operação, devolve o mesmo resultado.
     existing = db.session.get(SyncOperation, op_id)
     if existing is not None:
+        if existing.household_id != household.id:
+            return {"op_id": op_id, "status": "rejected", "reason": "operação de outra família"}
         stored = dict(existing.result or {})
         stored.update({"op_id": op_id, "status": "duplicate"})
         return stored
 
     if op_type == "item.upsert":
         outcome = _apply_upsert(op, household, lists, device_id, user_id, entity_id)
-    else:
+    elif op_type == "item.delete":
         outcome = _apply_delete(op, household, device_id, entity_id)
+    elif op_type == "item.add_from_base":
+        outcome = _add_from_base(op, household, lists, device_id, user_id, entity_id)
+    else:
+        outcome = apply_base_operation(op, household, entity_id)
 
     db.session.add(
         SyncOperation(
@@ -113,7 +122,7 @@ def _apply_operation(op, household, lists, device_id, user_id) -> dict:
             household_id=household.id,
             user_id=user_id,
             device_id=device_id,
-            entity_type="shopping_item",
+            entity_type="base_list_item" if op_type in BASE_OPS else "shopping_item",
             entity_id=entity_id,
             op_type=op_type,
             payload=_payload_of(op),
@@ -132,6 +141,40 @@ def _payload_of(op: dict) -> dict:
         for key in ("list_id", "fields", "clocks", "clock")
         if op.get(key) is not None
     }
+
+
+def _add_from_base(op, household, lists, device_id, user_id, entity_id):
+    fields = op.get("fields")
+    name = clean_name(fields.get("name")) if isinstance(fields, dict) else ""
+    key = name_key(name)
+    list_id = str(op.get("list_id") or "")
+    target = lists.get(list_id)
+    if not key or target is None or target.deleted_at is not None:
+        return {"status": "rejected", "reason": "produto ou lista inválidos", "discard_item": entity_id}
+    if db.session.get(ShoppingItem, entity_id) is not None:
+        return {"status": "rejected", "reason": "identificador já utilizado"}
+
+    items = db.session.query(ShoppingItem).filter_by(
+        household_id=household.id, list_id=list_id, deleted_at=None
+    )
+    if any(name_key(item.name) == key for item in items):
+        # A exclusão terminal impede que uma edição enfileirada depois da
+        # seleção recrie o item provisório. Também chega aos demais aparelhos.
+        now = utcnow()
+        db.session.add(ShoppingItem(
+            id=entity_id, list_id=list_id, household_id=household.id, name=name,
+            created_by=user_id, deleted_at=now, change_seq=next_change_seq(household),
+        ))
+        return {"status": "ignored", "reason": "produto já está na lista atual", "discard_item": entity_id}
+
+    # Nome capturado no momento da seleção, inclusive se a base mudar
+    # enquanto este aparelho estiver offline.
+    clock = {"t": str(op.get("client_ts") or iso_now())[:40], "d": device_id}
+    payload = {"name": name, "quantity": 1, "checked": False}
+    return _apply_upsert(
+        {**op, "fields": payload, "clocks": dict.fromkeys(payload, clock)},
+        household, lists, device_id, user_id, entity_id,
+    )
 
 
 def _apply_upsert(op, household, lists, device_id, user_id, entity_id) -> dict:
@@ -231,27 +274,24 @@ def _collect_changes(household, cursor: int):
         .all()
     )
 
-    has_more = len(lists) > page_size or len(items) > page_size
-    lists = lists[:page_size]
-    items = items[:page_size]
+    base_items = (
+        db.session.query(BaseListItem)
+        .filter(BaseListItem.household_id == household.id, BaseListItem.change_seq > cursor)
+        .order_by(BaseListItem.change_seq.asc())
+        .limit(page_size + 1)
+        .all()
+    )
 
-    if has_more:
-        seqs = [row.change_seq for row in lists] + [row.change_seq for row in items]
-        # Para o cursor no menor "último entregue" entre as duas colecoes, para
-        # não pular registros da colecao que foi truncada.
-        bounds = []
-        if lists:
-            bounds.append(lists[-1].change_seq)
-        if items:
-            bounds.append(items[-1].change_seq)
-        next_cursor = min(bounds) if bounds else max([cursor] + seqs)
-    else:
-        next_cursor = max(cursor, household.change_seq or 0)
-
+    # O primeiro registro omitido em qualquer coleção limita o cursor.
+    collections = (lists, items, base_items)
+    bounds = [rows[page_size].change_seq - 1 for rows in collections if len(rows) > page_size]
+    has_more = bool(bounds)
+    next_cursor = min(bounds) if has_more else max(cursor, household.change_seq or 0)
     return (
         {
-            "lists": [row.public() for row in lists],
-            "items": [row.public() for row in items],
+            "lists": [row.public() for row in lists if row.change_seq <= next_cursor],
+            "items": [row.public() for row in items if row.change_seq <= next_cursor],
+            "base_items": [row.public() for row in base_items if row.change_seq <= next_cursor],
         },
         next_cursor,
         has_more,

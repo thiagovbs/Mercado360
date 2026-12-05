@@ -20,32 +20,19 @@ nota em si, o histórico e o painel de gastos **não estão implementados**.
 
 ## Como subir
 
-```powershell
-Copy-Item .env.example .env
+No Raspberry Pi com PostgreSQL compartilhado, siga o [guia de implantação e atualização](DEPLOY-RASPBERRY-PI.md).
+O `compose.yaml` usa o banco indicado em `DATABASE_URL` e oferece o proxy TLS no perfil `https`.
+
+Para desenvolvimento com um banco isolado, use explicitamente `docker-compose.yml`.
+Copie `.env.example` para `.env`, defina `SECRET_KEY` e `POSTGRES_PASSWORD` e
+configure `DATABASE_URL` para o serviço `postgres` na porta interna 5432.
+
+```sh
+docker compose -f docker-compose.yml up -d --build
 ```
 
-Edite o `.env` — no mínimo `POSTGRES_PASSWORD` e `SECRET_KEY`. Para gerar um
-segredo:
-
-```powershell
-python -c "import secrets; print(secrets.token_urlsafe(48))"
-```
-
-```powershell
-docker compose up -d --build
-```
-
-A aplicação sobe em `http://localhost:8360`, **presa ao loopback**. O container
-da API roda as migrations no boot. O PostgreSQL **não** é exposto fora da rede
-do compose.
-
-Isso basta para mexer no projeto, e **não** basta para a família usar: sem
-HTTPS o Service Worker não registra e não há offline. Para pôr no ar de
-verdade, veja [HTTPS na rede de casa](#https-na-rede-de-casa).
-
-Para usar um PostgreSQL já existente em vez do container: aponte o
-`DATABASE_URL` do `.env` para ele e remova o serviço `postgres` do
-`docker-compose.yml`.
+A API local fica em `http://localhost:8360`. A família usa a mesma origem
+HTTPS para instalar e abrir a PWA offline.
 
 ### Desenvolvimento sem Docker
 
@@ -65,8 +52,10 @@ usado na sincronização, então mudanças no `sync.py` merecem um teste no Dock
 backend\.venv\Scripts\python.exe -m pytest
 ```
 
-60 testes, rodando em SQLite na memória. Cobrem autenticação, isolamento entre
-famílias, os cenários de conflito descritos abaixo e a associação fiscal.
+Os testes cobrem autenticação, isolamento entre famílias, sincronização,
+Lista Base e associação fiscal. A suíte usa SQLite por padrão. Para testar
+também a concorrência real, defina `TEST_DATABASE_URL` apontando para um
+PostgreSQL **descartável**. A suíte cria e remove tabelas nesse banco.
 
 ---
 
@@ -74,7 +63,7 @@ famílias, os cenários de conflito descritos abaixo e a associação fiscal.
 
 **Sem HTTPS não existe offline.** O Service Worker — que é o que faz a lista
 abrir com o servidor desligado — só é registrado pelo navegador em contexto
-seguro. Em `http://192.168.1.50:8360` o Safari recusa o registro e a aplicação
+seguro. Em `http://192.168.40.8:8360` o Safari recusa o registro e a aplicação
 vira um site comum: abre com rede, não abre sem.
 
 Nenhuma autoridade pública emite certificado para um IP da rede local, então a
@@ -82,16 +71,16 @@ casa tem a sua própria autoridade. São quatro passos, feitos uma vez.
 
 ### 1. Fixe o endereço do servidor
 
-No roteador, reserve o IP do EliteDesk por DHCP. O certificado é emitido para
+No roteador, reserve o IP do Raspberry Pi por DHCP. O certificado é emitido para
 endereços específicos; se o IP mudar, ele deixa de valer e tudo precisa ser
 refeito.
 
-### 2. Gere a autoridade e o certificado
+### 2. Gere a autoridade e o certificado em uma instalação nova
 
-No servidor, com o IP reservado em mãos:
+Em uma atualização, reutilize os arquivos existentes em `certs/`. Para uma instalação nova, execute:
 
 ```sh
-./scripts/make-local-ca.sh 192.168.1.50
+./scripts/make-local-ca.sh 192.168.40.8
 ```
 
 Passe **todos** os endereços pelos quais a aplicação será acessada. O navegador
@@ -99,7 +88,7 @@ compara o que foi digitado na barra com a lista do certificado, e endereço de
 fora da lista é recusado mesmo com a autoridade confiada:
 
 ```sh
-./scripts/make-local-ca.sh 192.168.1.50 mercado360.local
+./scripts/make-local-ca.sh 192.168.40.8 mercado360.local
 ```
 
 Aparecem quatro arquivos em `certs/`. O que vai para os aparelhos é o
@@ -120,7 +109,7 @@ o endereço sem `https://` é redirecionado.
 
 ### 4. Instale o `ca.crt` em cada aparelho
 
-No aparelho, abra **`http://192.168.40.10/ca.crt`** no navegador, trocando pelo
+No aparelho, abra **`http://192.168.40.8/ca.crt`** no navegador, trocando pelo
 IP do seu servidor. O proxy serve esse arquivo em texto claro de propósito: é
 circular buscar por HTTPS justamente o certificado que falta para confiar no
 HTTPS. O `ca.crt` é a parte pública da autoridade — o segredo é o `ca.key`, que
@@ -141,7 +130,7 @@ ligue a chave do "Mercado360 CA Local".
 Instalar um certificado → Certificado CA**. O sistema avisa que a rede pode ser
 monitorada; é o aviso padrão para qualquer autoridade instalada à mão.
 
-Feito isso, abra `https://192.168.1.50` no aparelho, entre na conta e use
+Feito isso, abra `https://192.168.40.8` no aparelho, entre na conta e use
 **Compartilhar → Adicionar à Tela de Início**. Abra uma vez pelo ícone novo
 **ainda com rede**: no iOS o atalho da tela de início tem armazenamento
 separado do Safari, e é nessa primeira abertura que o Service Worker baixa a

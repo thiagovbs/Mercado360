@@ -233,7 +233,9 @@
       UI.renderAuth();
       return;
     }
-    if (view === 'settings') {
+    if (view === 'base') {
+      UI.renderBase();
+    } else if (view === 'settings') {
       UI.renderSettings({
         session: session,
         household: currentHousehold(),

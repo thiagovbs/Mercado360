@@ -116,6 +116,7 @@
     setStatus('syncing');
 
     var startedAt = Date.now();
+    var token = Api.getToken();
     var payload = {
       household_id: state.household_id,
       device_id: Store.deviceId(),
@@ -125,6 +126,15 @@
 
     return Api.sync(payload)
       .then(function (response) {
+        if (state !== Store.getState() || token !== Api.getToken()) {
+          return !!Api.getToken();
+        }
+        if ((!response.changes || !response.changes.base_items) &&
+            payload.operations.some(function (op) {
+              return op.type.indexOf('base.') === 0 || op.type === 'item.add_from_base';
+            })) {
+          throw new Error('O servidor ainda não aceita a Lista Base. A fila foi guardada.');
+        }
         updateSkew(response.server_time, startedAt);
 
         var problems = Store.ackResults(response.results);
