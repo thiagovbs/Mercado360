@@ -1118,3 +1118,136 @@ button {
   color: inherit;
   background: var(--surface);
 }
+
+.fiscal-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.fiscal-period label {
+  display: block;
+  margin: 0 .55rem .3rem 0;
+}
+
+.fiscal-period input {
+  display: block;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-height: var(--tap);
+  max-width: 100%;
+}
+
+.fiscal-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-gap: .5rem;
+}
+
+.fiscal-metrics div {
+  padding: .6rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.fiscal-metrics dd {
+  margin: .2rem 0 0;
+  font-weight: 800;
+  overflow-wrap: break-word;
+}
+
+.fiscal-bars {
+  list-style: none;
+  padding: 0;
+}
+
+.fiscal-bars li {
+  margin: .6rem 0;
+}
+
+.fiscal-bar-label {
+  display: flex;
+  justify-content: space-between;
+}
+
+.fiscal-bar-label span {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.fiscal-bar-label strong {
+  flex-shrink: 0;
+  margin-left: .5rem;
+}
+
+.fiscal-bar-track {
+  margin-top: .2rem;
+  height: .45rem;
+  border-radius: 5px;
+  background: var(--line);
+}
+
+.fiscal-bar-track div {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.fiscal-price-products {
+  max-height: 12rem;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.fiscal-price-products label {
+  display: block;
+  padding: .35rem 0;
+}
+
+.fiscal-price-products input {
+  margin-right: .55rem;
+}
+
+.fiscal-price-chart {
+  display: block;
+  width: 100%;
+  max-width: 48rem;
+}
+
+.fiscal-price-chart text {
+  fill: var(--muted);
+  font: 9px sans-serif;
+}
+
+.fiscal-price-grid {
+  stroke: var(--line);
+}
+
+.fiscal-price-legend {
+  list-style: none;
+  padding: 0;
+}
+
+.fiscal-price-legend span {
+  border-left: 4px solid;
+  padding-left: .5rem;
+}
+
+.fiscal-price-legend small {
+  display: inline-block;
+  margin-left: .55rem;
+}
+
+.fiscal-dashboard table {
+  margin: .6rem 0;
+}
+
+.fiscal-dashboard td,
+.fiscal-dashboard th {
+  padding: .2rem .5rem;
+  text-align: left;
+}

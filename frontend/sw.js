@@ -12,19 +12,19 @@
  *    como se fosse novo, que e pior do que não ter resposta nenhuma.
  */
 
-var VERSION = 'm360-v5';
+var VERSION = 'm360-v7';
 var SHELL = [
   './',
   'index.html',
   'manifest.webmanifest',
-  'css/app.css?v=5',
+  'css/app.css?v=7',
   'js/merge.js',
   'js/storage.js',
-  'js/api.js?v=5',
+  'js/api.js?v=7',
   'js/store.js?v=3',
   'js/sync.js?v=3',
   'js/ui.js?v=4',
-  'js/fiscal.js?v=5',
+  'js/fiscal.js?v=7',
   'js/app.js?v=4',
   'fonts/archivo-latin-400.woff2',
   'fonts/archivo-latin-600.woff2',

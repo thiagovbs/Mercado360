@@ -22,7 +22,258 @@
   }
 
   function money(value) {
-    return 'R$ ' + String(value).replace('.', ',');
+    var parts = String(value).split('.');
+    return 'R$ ' + parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + (parts[1] || '00');
+  }
+
+  function reportBars(parent, title, rows, empty) {
+    var section = add(parent, 'section');
+    add(section, 'h3', title);
+    if (!rows.length) {
+      add(section, 'p', empty);
+      return section;
+    }
+    var max = rows.reduce(function (value, row) { return Math.max(value, Number(row.amount)); }, 0);
+    var list = add(section, 'ul');
+    list.className = 'fiscal-bars';
+    rows.forEach(function (row) {
+      var line = add(list, 'li');
+      var label = add(line, 'div');
+      label.className = 'fiscal-bar-label';
+      add(label, 'span', row.name);
+      add(label, 'strong', money(row.amount));
+      var track = add(line, 'div');
+      track.className = 'fiscal-bar-track';
+      track.setAttribute('aria-hidden', 'true');
+      add(track, 'div').style.width = (max ? Math.max(0, Number(row.amount) / max * 100) : 0) + '%';
+    });
+    return section;
+  }
+
+  function drawPrices(parent, data) {
+    var palette = ['#2774b8', '#ad3c53', '#2a8363', '#a15a13', '#7353b6', '#007b87', '#936a29', '#647239'];
+    var values = [];
+    data.series.forEach(function (series) {
+      series.prices.forEach(function (price) { if (price !== null) { values.push(Number(price)); } });
+    });
+    var bottom = Math.min.apply(null, values);
+    var top = Math.max.apply(null, values);
+    if (bottom === top) { bottom = Math.max(0, bottom - 1); top += 1; }
+
+    function svg(parentNode, tag, attrs) {
+      var node = doc.createElementNS('http://www.w3.org/2000/svg', tag);
+      Object.keys(attrs).forEach(function (key) { node.setAttribute(key, attrs[key]); });
+      parentNode.appendChild(node);
+      return node;
+    }
+
+    function x(index) {
+      return data.months.length === 1 ? 195 : 57 + index * 277 / (data.months.length - 1);
+    }
+
+    function shortMonth(month) { return month.slice(5) + '/' + month.slice(2, 4); }
+
+    var chart = svg(parent, 'svg', {
+      viewBox: '0 0 360 178', 'class': 'fiscal-price-chart', role: 'img',
+      'aria-label': 'Preço unitário médio por mês. Os valores estão na tabela abaixo.'
+    });
+    for (var tick = 0; tick <= 3; tick++) {
+      var y = 14 + tick * 44;
+      svg(chart, 'line', { x1: 57, x2: 334, y1: y, y2: y, 'class': 'fiscal-price-grid' });
+      var axis = svg(chart, 'text', { x: 52, y: y + 3, 'text-anchor': 'end' });
+      axis.textContent = money((top - (top - bottom) * tick / 3).toFixed(2));
+    }
+    data.months.forEach(function (month, index) {
+      var stride = Math.ceil(data.months.length / 5);
+      if (index !== data.months.length - 1 && (index % stride || data.months.length - index <= stride)) { return; }
+      svg(chart, 'text', { x: x(index), y: 165, 'text-anchor': 'middle' }).textContent = shortMonth(month);
+    });
+
+    var legend = add(parent, 'ul');
+    legend.className = 'fiscal-price-legend';
+    var details = add(parent, 'details');
+    add(details, 'summary', 'Ver valores por mês');
+    data.series.forEach(function (series, index) {
+      var color = palette[index % palette.length];
+      var previous = null;
+      var firstPrice;
+      var lastPrice;
+      var table = add(details, 'table');
+      add(table, 'caption', series.name + ' · ' + series.unit);
+      var body = add(table, 'tbody');
+      series.prices.forEach(function (price, month) {
+        var row = add(body, 'tr');
+        add(row, 'th', shortMonth(data.months[month])).scope = 'row';
+        add(row, 'td', price === null ? 'Sem compra' : money(price));
+        if (price === null) {
+          previous = null;
+          return;
+        }
+        if (firstPrice === undefined) { firstPrice = Number(price); }
+        lastPrice = Number(price);
+        var point = [x(month), 14 + (top - lastPrice) / (top - bottom) * 132];
+        if (previous) {
+          svg(chart, 'line', { x1: previous[0], y1: previous[1], x2: point[0], y2: point[1],
+            stroke: color, 'stroke-width': 2 });
+        }
+        svg(chart, 'circle', { cx: point[0], cy: point[1], r: 3, fill: color });
+        previous = point;
+      });
+      var swatch = add(add(legend, 'li'), 'span', series.name + ' · ' + series.unit);
+      swatch.style.borderColor = color;
+      if (firstPrice > 0 && series.prices.filter(function (price) { return price !== null; }).length > 1) {
+        var change = (lastPrice / firstPrice - 1) * 100;
+        add(swatch.parentNode, 'small', (change > 0 ? '+' : '') + change.toFixed(1).replace('.', ',') + '%');
+      }
+    });
+  }
+
+  function pricePanel(parent, householdId) {
+    var panel = add(parent, 'section');
+    add(panel, 'h3', 'Variação de preço por produto');
+    add(panel, 'p', 'Preço unitário médio por mês, ponderado pela quantidade comprada. Use o período acima.');
+    var form = add(panel, 'form');
+    var products = add(form, 'fieldset');
+    products.className = 'fiscal-price-products';
+    var submit = add(form, 'button', 'Comparar preços');
+    submit.className = 'btn';
+    submit.type = 'submit';
+    var status = add(panel, 'p');
+    status.setAttribute('role', 'status');
+    var chart = add(panel, 'div');
+    var period;
+    var selected = [];
+    var requestId = 0;
+
+    function refresh(from, to) {
+      period = [from, to];
+      var request = ++requestId;
+      submit.disabled = true;
+      products.disabled = true;
+      status.textContent = 'Carregando preços…';
+      chart.textContent = '';
+      Api.fiscalPrices(householdId, from, to, selected).then(function (data) {
+        if (request !== requestId) { return; }
+        products.textContent = '';
+        add(products, 'legend', 'Produtos conciliados');
+        data.products.forEach(function (product) {
+          var label = add(products, 'label');
+          var input = add(label, 'input');
+          input.type = 'checkbox';
+          input.value = product.id;
+          input.checked = selected.indexOf(product.id) >= 0;
+          add(label, 'span', product.name);
+        });
+        products.disabled = false;
+        submit.disabled = !data.products.length;
+        status.textContent = data.series.length ? '' : !data.products.length ?
+          'Concilie itens nas notas para comparar seus preços.' : selected.length ?
+          'Sem compras dos produtos selecionados neste período.' : 'Selecione até oito produtos para comparar.';
+        if (data.series.length) { drawPrices(chart, data); }
+      }, function (err) {
+        if (request !== requestId) { return; }
+        products.disabled = submit.disabled = false;
+        status.textContent = err.message;
+      });
+    }
+
+    products.addEventListener('change', function (event) {
+      var checked = Array.prototype.map.call(products.querySelectorAll('input:checked'), function (input) {
+        return input.value;
+      });
+      if (checked.length > 8) {
+        event.target.checked = false;
+        status.textContent = 'Selecione até oito produtos.';
+        return;
+      }
+      selected = checked;
+    });
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      refresh(period[0], period[1]);
+    });
+    panel.hidden = true;
+    return function (from, to) {
+      panel.hidden = false;
+      refresh(from, to);
+    };
+  }
+
+  function dashboard(parent, householdId) {
+    var panel = add(parent, 'section');
+    panel.className = 'fiscal-dashboard';
+    add(panel, 'h2', 'Painel de gastos');
+    var form = add(panel, 'form');
+    form.className = 'fiscal-period';
+
+    function monthField(text) {
+      var input = add(add(form, 'label', text), 'input');
+      input.type = 'month';
+      input.placeholder = 'AAAA-MM';
+      return input;
+    }
+
+    var from = monthField('De');
+    var to = monthField('Até');
+    var submit = add(form, 'button', 'Filtrar');
+    submit.className = 'btn';
+    submit.type = 'submit';
+    var status = add(panel, 'p');
+    status.setAttribute('role', 'status');
+    var results = add(panel, 'div');
+    var refreshPrices = pricePanel(panel, householdId);
+    var requestId = 0;
+
+    function load() {
+      var current = ++requestId;
+      submit.disabled = true;
+      from.disabled = true;
+      to.disabled = true;
+      status.textContent = 'Carregando painel…';
+      results.textContent = '';
+      return Api.fiscalDashboard(householdId, from.value, to.value).then(function (data) {
+        if (current !== requestId) { return; }
+        from.value = data.from;
+        to.value = data.to;
+        refreshPrices(data.from, data.to);
+        status.textContent = data.receipt_count ? '' : 'Nenhuma nota importada neste período.';
+        submit.disabled = from.disabled = to.disabled = false;
+        if (!data.receipt_count) { return; }
+        var metrics = add(results, 'dl');
+        metrics.className = 'fiscal-metrics';
+        [
+          ['Total pago', money(data.total)],
+          ['Notas', String(data.receipt_count)],
+          ['Média por nota', money(data.average)],
+          ['Descontos nas notas', money(data.discounts)]
+        ].forEach(function (metric) {
+          var card = add(metrics, 'div');
+          add(card, 'dt', metric[0]);
+          add(card, 'dd', metric[1]);
+        });
+        reportBars(results, 'Gastos por mês', data.months.map(function (month) {
+          return { name: month.name.slice(5) + '/' + month.name.slice(0, 4), amount: month.amount };
+        }));
+        reportBars(results, 'Gastos por estabelecimento', data.stores.map(function (store) {
+          return { name: store.name + ' · ' + store.cnpj, amount: store.amount };
+        }));
+        var products = reportBars(results, 'Produtos conciliados', data.products,
+          'Nenhum produto conciliado neste período.');
+        add(products, 'p', 'Até 20 produtos por valor de linha. Descontos gerais entram no total da nota.');
+        add(products, 'p', 'Itens sem conciliação: ' + money(data.unlinked));
+      }, function (err) {
+        if (current !== requestId) { return; }
+        status.textContent = err.message;
+        submit.disabled = from.disabled = to.disabled = false;
+      });
+    }
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      load();
+    });
+    load();
+    return load;
   }
 
   function showReceipt(container, result) {
@@ -120,6 +371,8 @@
     var preview = add(root, 'section');
     var history = add(root, 'section');
     add(history, 'h2', 'Histórico');
+    var reloadDashboard = dashboard(history, householdId);
+    add(history, 'h3', 'Notas importadas');
     var records = add(history, 'ul');
     var more = button(history, 'Mais notas', function () { loadHistory(next); });
     more.hidden = true;
@@ -209,6 +462,7 @@
         choices = [];
         preview.textContent = '';
         busy(false);
+        reloadDashboard();
         loadHistory();
       }, function (err) {
         report.textContent = err.message;

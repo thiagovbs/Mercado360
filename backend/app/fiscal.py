@@ -2,11 +2,13 @@
 
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from zoneinfo import ZoneInfo
 
 from flask import Blueprint, jsonify, request
-from sqlalchemy import or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from .aliases import _load_aliases, learn_alias
@@ -22,6 +24,7 @@ from .security import current_user, login_required, require_membership
 bp = Blueprint("fiscal", __name__, url_prefix="/api/v1/households/<household_id>/fiscal")
 MAX_TEXT_BYTES = 256_000
 PAGE_SIZE = 30
+REPORT_ZONE = ZoneInfo("America/Sao_Paulo")
 
 
 def _decimal(value, precision=14, scale=2):
@@ -307,6 +310,180 @@ def create(household_id):
             raise
         return _duplicate(existing, digest)
     return jsonify({"receipt": _summary(receipt), "duplicate": False}), 201
+
+
+def _report_month(value):
+    if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", value):
+        raise BadRequest("Informe o período no formato AAAA-MM.")
+    year, month = map(int, value.split("-"))
+    if not 1900 <= year <= 9998:
+        raise BadRequest("Ano fora do intervalo suportado.")
+    return year * 12 + month - 1
+
+
+def _month_start(index):
+    year, month = divmod(index, 12)
+    return datetime(year, month + 1, 1, tzinfo=REPORT_ZONE)
+
+
+def _money(value):
+    return format(value, ".2f")
+
+
+def _report_period(household_id):
+    today = datetime.now(REPORT_ZONE)
+    this_month = today.year * 12 + today.month - 1
+    start = request.args.get("from")
+    end = request.args.get("to")
+    last = this_month if end is None else _report_month(end)
+    first = last - 11 if start is None else _report_month(start)
+    if last < first or last - first >= 36:
+        raise BadRequest("Selecione um período de até 36 meses em ordem crescente.")
+
+    bounds = (
+        FiscalReceipt.household_id == household_id,
+        FiscalReceipt.issued_at >= _month_start(first).astimezone(timezone.utc),
+        FiscalReceipt.issued_at < _month_start(last + 1).astimezone(timezone.utc),
+    )
+    return [_month_start(index).strftime("%Y-%m") for index in range(first, last + 1)], bounds
+
+
+def _local_month(issued_at):
+    issued_at = issued_at if issued_at.tzinfo else issued_at.replace(tzinfo=timezone.utc)
+    return issued_at.astimezone(REPORT_ZONE).strftime("%Y-%m")
+
+
+@bp.get("/dashboard")
+@login_required
+def dashboard(household_id):
+    require_membership(household_id)
+    period, bounds = _report_period(household_id)
+    months = dict.fromkeys(period, Decimal(0))
+    stores = {}
+    total = discounts = Decimal(0)
+    count = 0
+    receipts = db.session.execute(select(
+        FiscalReceipt.issued_at, FiscalReceipt.store_cnpj, FiscalReceipt.store_name,
+        FiscalReceipt.net, FiscalReceipt.discount,
+    ).where(*bounds).order_by(FiscalReceipt.issued_at, FiscalReceipt.id))
+    for issued_at, cnpj, name, net, discount in receipts:
+        months[_local_month(issued_at)] += net
+        stores[cnpj] = (name, stores.get(cnpj, (None, Decimal(0)))[1] + net)
+        total += net
+        discounts += discount
+        count += 1
+
+    # Produtos usam o valor da linha, abatendo apenas descontos discriminados.
+    # O desconto global entra nos totais da nota e fica fora do ranking.
+    line = FiscalReceiptItem
+    link = FiscalReconciliation
+    name = func.coalesce(BaseListItem.name, func.max(link.generic_name)).label("name")
+    free_name = func.lower(link.generic_name)
+    amount = func.sum(line.total - func.coalesce(line.discount, 0)).label("amount")
+    reconciled = (
+        select(name, amount)
+        .select_from(FiscalReceipt)
+        .join(line, line.receipt_id == FiscalReceipt.id)
+        .join(link, and_(link.receipt_id == line.receipt_id, link.line_number == line.line_number))
+        .outerjoin(BaseListItem, and_(
+            BaseListItem.id == link.base_list_item_id, BaseListItem.household_id == link.household_id
+        ))
+        .where(*bounds)
+        .group_by(link.base_list_item_id, BaseListItem.name,
+                  case((link.base_list_item_id.is_(None), free_name)))
+        .order_by(amount.desc(), name, link.base_list_item_id)
+        .limit(20)
+    )
+    products = [{"name": name, "amount": _money(amount)}
+                for name, amount in db.session.execute(reconciled)]
+    unlinked = db.session.scalar(
+        select(func.sum(line.total - func.coalesce(line.discount, 0)))
+        .select_from(FiscalReceipt)
+        .join(line, line.receipt_id == FiscalReceipt.id)
+        .outerjoin(link, and_(link.receipt_id == line.receipt_id, link.line_number == line.line_number))
+        .where(*bounds, link.receipt_id.is_(None))
+    )
+    ranked_stores = sorted(stores.items(), key=lambda entry: (-entry[1][1], entry[1][0], entry[0]))
+    return jsonify({
+        "from": next(iter(months)),
+        "to": next(reversed(months)),
+        "total": _money(total),
+        "discounts": _money(discounts),
+        "receipt_count": count,
+        "average": _money(total / count if count else Decimal(0)),
+        "months": [{"name": key, "amount": _money(value)} for key, value in months.items()],
+        "stores": [{"cnpj": cnpj, "name": name, "amount": _money(value)}
+                   for cnpj, (name, value) in ranked_stores],
+        "products": products,
+        "unlinked": _money(unlinked or Decimal(0)),
+    })
+
+
+@bp.get("/dashboard/prices")
+@login_required
+def price_history(household_id):
+    require_membership(household_id)
+    months, bounds = _report_period(household_id)
+    selected = set(request.args.getlist("product"))
+    if len(selected) > 8 or any(len(key) > 210 or "\x00" in key for key in selected):
+        raise BadRequest("Escolha até oito produtos válidos.")
+
+    link = FiscalReconciliation
+    line = FiscalReceiptItem
+    free_name = func.lower(link.generic_name)
+    base_join = and_(BaseListItem.id == link.base_list_item_id, BaseListItem.household_id == link.household_id)
+    catalog = {}
+    matches = []
+    choices = db.session.execute(
+        select(link.base_list_item_id, link.generic_name, free_name, BaseListItem.name)
+        .select_from(link).outerjoin(BaseListItem, base_join)
+        .where(link.household_id == household_id).distinct()
+        .order_by(link.generic_name)
+    )
+    for base_id, label, free_key, base_name in choices:
+        key = "base:" + base_id if base_id else "name:" + free_key
+        if key not in catalog:
+            catalog[key] = base_name or label
+            if key in selected:
+                matches.append(link.base_list_item_id == base_id if base_id else
+                               and_(link.base_list_item_id.is_(None), free_name == free_key))
+    if selected.difference(catalog):
+        raise BadRequest("Um produto selecionado não está no histórico da família.")
+
+    totals = {}
+    if matches:
+        rows = db.session.execute(
+            select(FiscalReceipt.issued_at, link.base_list_item_id, free_name,
+                   line.unit, line.quantity, line.total, line.discount)
+            .select_from(FiscalReceipt)
+            .join(link, link.receipt_id == FiscalReceipt.id)
+            .join(line, and_(line.receipt_id == link.receipt_id, line.line_number == link.line_number))
+            .where(*bounds, or_(*matches), line.quantity > 0)
+        )
+        for issued_at, base_id, free_key, unit, quantity, total, discount in rows:
+            key = "base:" + base_id if base_id else "name:" + free_key
+            by_month = totals.setdefault((key, unit.strip().upper()), {})
+            month = _local_month(issued_at)
+            previous_cost, previous_quantity = by_month.get(month, (Decimal(0), Decimal(0)))
+            by_month[month] = (previous_cost + total - (discount or 0), previous_quantity + quantity)
+
+    def series_order(entry):
+        key, unit = entry[0]
+        return catalog[key].casefold(), unit, key
+
+    series = []
+    for (key, unit), values in sorted(totals.items(), key=series_order):
+        points = [
+            _money((values[month][0] / values[month][1]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            if month in values else None for month in months
+        ]
+        series.append({"product": key, "name": catalog[key], "unit": unit, "prices": points})
+    return jsonify({
+        "months": months,
+        "products": [{"id": key, "name": label}
+                     for key, label in sorted(catalog.items(), key=lambda item: (item[1].casefold(), item[0]))],
+        "series": series,
+    })
 
 
 @bp.get("/receipts")

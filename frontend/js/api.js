@@ -124,6 +124,19 @@
     getReceipt: function (householdId, id) {
       return request('GET', fiscalPath(householdId) + '/' + encodeURIComponent(id));
     },
+    fiscalDashboard: function (householdId, from, to) {
+      var params = [];
+      if (from) { params.push('from=' + encodeURIComponent(from)); }
+      if (to) { params.push('to=' + encodeURIComponent(to)); }
+      return request('GET', fiscalPath(householdId).replace(/\/receipts$/, '/dashboard') +
+        (params.length ? '?' + params.join('&') : ''));
+    },
+    fiscalPrices: function (householdId, from, to, products) {
+      var params = ['from=' + encodeURIComponent(from), 'to=' + encodeURIComponent(to)];
+      products.forEach(function (product) { params.push('product=' + encodeURIComponent(product)); });
+      return request('GET', fiscalPath(householdId).replace(/\/receipts$/, '/dashboard/prices') +
+        '?' + params.join('&'));
+    },
     sync: function (payload) {
       return request('POST', '/api/v1/sync', payload, { timeout: 25000 });
     }

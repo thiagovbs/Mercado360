@@ -12,9 +12,9 @@ Implementação das **fases 1 e 2** do documento [Gestao de Compras.md](Gestao%2
 fundação (Docker, PostgreSQL, autenticação, grupo familiar, PWA instalável) e
 lista compartilhada offline-first com fila de operações e resolução de conflitos.
 
-Da **fase 3** está pronta a associação entre descrição fiscal e item genérico
-(o motor que liga `ARROZ TIO JOAO TP1 5KG` ao `Arroz` da lista). A extração da
-nota em si, o histórico e o painel de gastos **não estão implementados**.
+A aba **Notas** importa o texto da NFC-e da SEFAZ-RJ, guarda o histórico da
+família e permite acompanhar gastos e variação de preços. A conciliação liga
+as linhas fiscais ao carrinho ou à Lista Base.
 
 ---
 
@@ -53,7 +53,7 @@ backend\.venv\Scripts\python.exe -m pytest
 ```
 
 Os testes cobrem autenticação, isolamento entre famílias, sincronização,
-Lista Base e associação fiscal. A suíte usa SQLite por padrão. Para testar
+Lista Base, importação fiscal, conciliação e painéis. A suíte usa SQLite por padrão. Para testar
 também a concorrência real, defina `TEST_DATABASE_URL` apontando para um
 PostgreSQL **descartável**. A suíte cria e remove tabelas nesse banco.
 
@@ -165,6 +165,40 @@ quantidade — `3 Iogurte`, `1,5 kg Banana`. Número no meio ou no fim continua
 fazendo parte do nome, porque em `Arroz 5kg` o `5kg` é a embalagem, não a
 quantidade.
 
+## Notas fiscais e histórico
+
+1. Copie o texto da consulta da NFC-e da SEFAZ-RJ e cole em **Notas**.
+2. Toque em **Conferir nota** para revisar os itens e as sugestões. Em cada
+   linha, escolha um item do carrinho, da Lista Base ou de ambos. Compras
+   extras podem ficar sem vínculo.
+3. Marque **Memorizar associação** para aproveitar a identificação em notas
+   futuras. Toque em **Importar nota** para gravar a compra. A mesma chave
+   pode ser importada uma vez por família.
+4. Em **Histórico**, abra uma compra para conferir os itens e os vínculos.
+
+A importação, o histórico e os painéis precisam de conexão com o servidor.
+A lista de compras continua disponível offline.
+
+### Painel de gastos
+
+O painel abre nos últimos 12 meses. Use os campos **De** e **Até** para
+filtrar até 36 meses. Os valores por mês e estabelecimento usam o total pago
+das notas. O ranking exibe até 20 produtos conciliados e também informa o
+valor das linhas sem vínculo. Os descontos gerais entram no total da nota.
+O ranking por produto considera apenas descontos discriminados nas linhas.
+
+### Variação de preço por produto
+
+No mesmo período, marque até oito produtos conciliados em **Variação de preço
+por produto** e toque em **Comparar preços**. Cada ponto é o valor das linhas
+do produto no mês, descontados os abatimentos discriminados, dividido pela
+quantidade comprada. Unidades diferentes, como kg e unidade, aparecem em
+séries separadas.
+
+Meses sem compra aparecem como lacunas. Com pelo menos dois meses observados,
+a legenda mostra a diferença percentual entre o primeiro e o último preço
+do período. Em **Ver valores por mês**, consulte os números da série.
+
 ---
 
 ## Decisões que o documento deixou em aberto
@@ -203,8 +237,7 @@ Marcar um item **não** o tira da lista: ele vai para a seção "No carrinho", o
 todo mundo da família vê o que já foi pego. O botão "Limpar" remove os marcados
 de uma vez, e isso é uma exclusão comum — propaga para os outros aparelhos.
 
-Nada é marcado como comprado automaticamente. Quando a importação fiscal entrar
-(fase 3), essa regra segue valendo: nota fiscal gera despesa, não marca item.
+Importar uma nota registra a despesa e preserva o estado do carrinho.
 
 ### Retenção dos dados locais ao sair
 
@@ -354,41 +387,27 @@ Uma limitação é deliberada: **chave com letra é recusada.** O CNPJ alfanumé
 mantém as 44 posições, mas muda o cálculo do verificador. Aplicar a regra antiga
 declararia inválida uma chave boa, o que é pior que recusar dizendo o motivo.
 
-**Ainda não tem quem chame.** O módulo existe e está testado; o lançamento de
-nota, que é por onde a chave entra, ainda não foi construído.
+O fluxo atual recebe o texto já copiado da consulta da SEFAZ-RJ. A PWA
+ainda não oferece captura por câmera, consulta a partir do QR ou importação
+de XML. A validação usa os dados extraídos do texto.
 
-### O que já se sabe sobre a captura da nota
+### API fiscal
 
-**A leitura tem de ser automática, vinda da própria NFC-e.** Transcrever a nota
-à mão está descartado — é decisão do dono do projeto, não preferência de
-implementação. Qualquer desenho que peça digitação de itens já nasce fora.
+As rotas abaixo usam o prefixo `/api/v1/households/<id>/fiscal` e exigem
+participação na família.
 
-Três restrições levantadas antes de escrever qualquer linha de captura:
+| Método | Rota | Uso |
+|---|---|---|
+| POST | `/receipts/preview` | Valida o texto e sugere associações por linha |
+| POST | `/receipts` | Importa a nota e grava as conciliações confirmadas |
+| GET | `/receipts` | Lista o histórico paginado |
+| GET | `/receipts/<receipt_id>` | Abre o detalhe de uma nota |
+| GET | `/dashboard` | Agrega gastos no período |
+| GET | `/dashboard/prices` | Compara preços no período pelos parâmetros `product` |
 
-- **A câmera ao vivo não funciona no app instalado.** `getUserMedia` é
-  bloqueado em modo standalone no iOS ([bug 185448 do
-  WebKit](https://bugs.webkit.org/show_bug.cgi?id=185448), relatado como ainda
-  bloqueado no iOS 12.1). O contorno conhecido é remover o
-  `apple-mobile-web-app-capable`, o que destruiria o modo standalone da lista.
-  Resta ler o QR a partir de uma foto tirada por `<input type="file">`, o que
-  não usa `getUserMedia` — e ainda precisa ser testado no aparelho.
-- **A consulta da SEFAZ-RJ mudou de endereço.** Desde 19/12/2023 o QR aponta
-  para `consultadfe.fazenda.rj.gov.br/consultaNFCe/QRCode`. Se houver CAPTCHA
-  ou bloqueio a acesso automatizado, para por aí: o documento é explícito em
-  não contornar proteção.
-- **A consulta pode devolver só o resumo.** O documento já avisava que o QR
-  "não necessariamente" traz todos os itens, e há indício de que no RJ seja
-  esse o caso: existe API comercial vendendo exatamente essa consulta sob o
-  nome *NFC-e **Resumida***. Se confirmado, gasto por período funciona e
-  **gasto por item não sai do QR** — restariam OCR do papel ou o XML, as duas
-  bem mais caras.
-
-Esse último ponto é o que trava o modelo de dados: `receipts` e `receipt_items`
-não se desenham sem saber se os itens chegam. Para resolver basta **um link de
-QR Code de nota real** — o link, não a chave impressa, porque ele carrega um
-hash que não se inventa e a chave sozinha cai na consulta manual. Com ele, uma
-única busca responde a pergunta. Até lá, o lançamento de nota está parado de
-propósito.
+Os painéis usam `from` e `to` no formato `AAAA-MM`, com os dois meses
+incluídos e referência ao fuso de São Paulo. As tabelas fiscais são criadas
+nas revisões Alembic `0004` e `0005`. Os painéis consultam essas tabelas.
 
 ---
 
@@ -444,10 +463,11 @@ escrita. É o único ponto de fronteira entre famílias.
 - A persistência real do armazenamento no Safari — se o sistema limpa e quando —
   continua sendo o maior risco do projeto, exatamente como o documento aponta.
   A tela de Ajustes diz o que sabe e não promete o que não dá para cumprir.
-- Backup e restauração do banco ainda não foram testados.
-- O lock de linha (`SELECT ... FOR UPDATE`) não é exercitado pelos testes, que
-  rodam em SQLite. Vale um teste manual com dois aparelhos sincronizando ao
-  mesmo tempo.
+- Os painéis foram verificados em Chromium a 320 px e ainda precisam de um
+  teste no Safari 12 do iPod.
+- O backup e a restauração dos dados de produção ainda precisam de ensaio.
+- Os testes de concorrência usam PostgreSQL descartável. A edição simultânea
+  em dois aparelhos físicos ainda precisa de teste.
 
 ---
 
@@ -463,12 +483,15 @@ backend/
     matching.py     associa descrição fiscal a item genérico
     access_key.py   lê e confere a chave de acesso da NF-e/NFC-e
     aliases.py      endpoints de sugestão e aprendizado
+    fiscal.py       importação, conciliação, histórico e painéis fiscais
+    fiscal_models.py modelos das notas, pagamentos, itens e vínculos
+    fiscal_text.py  leitor de texto da NFC-e da SEFAZ-RJ
     changes.py      cursor de sincronização por família
     security.py     senha, token, isolamento por família
     auth.py         cadastro, login, convite, membros, listas
     sync.py         POST /api/v1/sync
   migrations/       Alembic
-  tests/            75 testes
+  tests/            suíte de testes
 frontend/
   index.html        casca + sprite de ícones
   sw.js             Service Worker
@@ -480,6 +503,7 @@ frontend/
     store.js        estado, fila e mutações
     sync.js         motor de sincronização
     ui.js           renderização
+    fiscal.js       tela de notas, histórico e gráficos
     app.js          boot, sessão, tema
 nginx/
   mercado360.conf   terminação TLS para a rede de casa (perfil "https")

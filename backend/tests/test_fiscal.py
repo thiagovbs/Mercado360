@@ -156,3 +156,67 @@ def test_concurrent_confirmation_only_learns_once(app, device, second_device):
     assert receipts[0] == receipts[1]
     aliases = device.client.get(root + "/aliases", headers=device.headers).json["aliases"]
     assert len(aliases) == 1 and aliases[0]["hits"] == 1
+
+
+def test_dashboard_uses_local_month_and_keeps_note_and_product_totals_separate(client, device):
+    root = f"/api/v1/households/{device.household_id}/fiscal"
+    base_id = str(uuid.uuid4())
+    device.sync([_base_operation("base.add", base_id, "Arroz")])
+    note = fiscal_text().replace("07/12/2026 12:30:00", "31/12/2026 23:30:00")
+    created = client.post(root + "/receipts", headers=device.headers, json={
+        "text": note,
+        "reconciliations": [{"line_number": 1, "base_list_item_id": base_id}],
+    })
+    assert created.status_code == 201, created.json
+    device.sync([_base_operation("base.rename", base_id, "Arroz branco")])
+    response = client.get(root + "/dashboard?from=2026-11&to=2026-12", headers=device.headers)
+    assert response.status_code == 200, response.json
+    assert response.json["receipt_count"] == 1
+    assert response.json["total"] == response.json["average"] == "10.00"
+    assert response.json["discounts"] == "0.50"
+    assert response.json["months"] == [
+        {"name": "2026-11", "amount": "0.00"}, {"name": "2026-12", "amount": "10.00"},
+    ]
+    assert response.json["products"] == [{"name": "Arroz branco", "amount": "10.50"}]
+    assert response.json["stores"][0]["amount"] == "10.00"
+    assert response.json["unlinked"] == "0.00"
+    empty = client.get(root + "/dashboard?from=2027-01&to=2027-01", headers=device.headers)
+    assert empty.json["receipt_count"] == 0
+    assert client.get(root + "/dashboard?from=2026-12&to=2026-01", headers=device.headers).status_code == 400
+    outsider = register(client, email="dashboard-privado@example.com")
+    headers = {"Authorization": f"Bearer {outsider['token']}"}
+    assert client.get(root + "/dashboard", headers=headers).status_code == 403
+
+
+def test_price_history_weights_quantities_and_leaves_missing_months_blank(client, device):
+    root = f"/api/v1/households/{device.household_id}/fiscal"
+    base_id = str(uuid.uuid4())
+    beans_id = str(uuid.uuid4())
+    device.sync([_base_operation("base.add", base_id, "Arroz"),
+                 _base_operation("base.add", beans_id, "Feijão")])
+    first = fiscal_text()
+    key = first.split("Chave de acesso: ")[1].strip()
+    second_key = key[:34] + "198765433"
+    second = first.replace(key, second_key + check_digit_for(second_key))
+    second = (second.replace("Qtde.: 1 ", "Qtde.: 3 ")
+              .replace("Unit.: 10,50", "Unit.: 3,50"))
+    third_key = key[:34] + "198765434"
+    third = first.replace(key, third_key + check_digit_for(third_key)).replace("ARROZ TIPO 1", "FEIJÃO")
+    for text, target in ((first, base_id), (second, base_id), (third, beans_id)):
+        response = client.post(root + "/receipts", headers=device.headers, json={
+            "text": text,
+            "reconciliations": [{"line_number": 1, "base_list_item_id": target}],
+        })
+        assert response.status_code == 201, response.json
+    response = client.get(root + "/dashboard/prices", headers=device.headers, query_string={
+        "from": "2026-11", "to": "2027-01", "product": ["base:" + base_id, "base:" + beans_id],
+    })
+    assert response.status_code == 200, response.json
+    assert response.json["months"] == ["2026-11", "2026-12", "2027-01"]
+    assert response.json["series"] == [{
+        "name": "Arroz", "product": "base:" + base_id, "unit": "UN",
+        "prices": [None, "5.25", None],
+    }, {
+        "name": "Feijão", "product": "base:" + beans_id, "unit": "UN",
+        "prices": [None, "10.50", None],
+    }]
