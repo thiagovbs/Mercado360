@@ -22,6 +22,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     JSON,
@@ -139,6 +140,7 @@ class ShoppingItem(db.Model):
 
     __tablename__ = "shopping_items"
     __table_args__ = (
+        UniqueConstraint("household_id", "id", name="uq_shopping_item_household_id"),
         Index("ix_items_household_seq", "household_id", "change_seq"),
         Index("ix_items_list", "list_id"),
     )
@@ -192,6 +194,7 @@ class BaseListItem(db.Model):
 
     __tablename__ = "base_list_items"
     __table_args__ = (
+        UniqueConstraint("household_id", "id", name="uq_base_item_household_id"),
         UniqueConstraint("household_id", "name_key", name="uq_base_list_name"),
         Index("ix_base_list_household_seq", "household_id", "change_seq"),
     )
@@ -260,6 +263,10 @@ class ItemAlias(db.Model):
 
     __tablename__ = "item_aliases"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["household_id", "base_list_item_id"], ["base_list_items.household_id", "base_list_items.id"],
+            name="fk_alias_base_item",
+        ),
         UniqueConstraint("household_id", "normalized_desc", name="uq_alias_desc"),
         UniqueConstraint("household_id", "gtin", name="uq_alias_gtin"),
         UniqueConstraint(
@@ -274,6 +281,7 @@ class ItemAlias(db.Model):
     )
 
     generic_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    base_list_item_id: Mapped[str | None] = mapped_column(String(36))
     normalized_desc: Mapped[str] = mapped_column(String(255), nullable=False)
     original_desc: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
@@ -296,6 +304,7 @@ class ItemAlias(db.Model):
         return {
             "id": self.id,
             "generic_name": self.generic_name,
+            "base_list_item_id": self.base_list_item_id,
             "original_desc": self.original_desc,
             "normalized_desc": self.normalized_desc,
             "gtin": self.gtin,

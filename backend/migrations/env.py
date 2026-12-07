@@ -10,7 +10,7 @@ from sqlalchemy import engine_from_config, pool
 load_dotenv()
 
 from app.extensions import Base  # noqa: E402
-from app import models  # noqa: E402,F401  (importa para registrar as tabelas)
+from app import fiscal_models, models  # noqa: E402,F401  (registra as tabelas)
 
 config = context.config
 

@@ -235,6 +235,9 @@
     }
     if (view === 'base') {
       UI.renderBase();
+    } else if (view === 'fiscal') {
+      UI.selectTab('fiscal');
+      global.M360Fiscal.render(doc.getElementById('view'), session.household_id, session.list_id);
     } else if (view === 'settings') {
       UI.renderSettings({
         session: session,

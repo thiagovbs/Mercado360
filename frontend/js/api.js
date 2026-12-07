@@ -77,6 +77,10 @@
     });
   }
 
+  function fiscalPath(householdId) {
+    return '/api/v1/households/' + encodeURIComponent(householdId) + '/fiscal/receipts';
+  }
+
   global.M360Api = {
     ApiError: ApiError,
     setToken: setToken,
@@ -105,6 +109,20 @@
     },
     createList: function (householdId, payload) {
       return request('POST', '/api/v1/auth/households/' + householdId + '/lists', payload);
+    },
+    previewReceipt: function (householdId, text, listId) {
+      return request('POST', fiscalPath(householdId) + '/preview', { text: text, list_id: listId });
+    },
+    importReceipt: function (householdId, text, listId, reconciliations) {
+      return request('POST', fiscalPath(householdId), {
+        text: text, list_id: listId, reconciliations: reconciliations
+      });
+    },
+    listReceipts: function (householdId, after) {
+      return request('GET', fiscalPath(householdId) + (after ? '?after=' + encodeURIComponent(after) : ''));
+    },
+    getReceipt: function (householdId, id) {
+      return request('GET', fiscalPath(householdId) + '/' + encodeURIComponent(id));
     },
     sync: function (payload) {
       return request('POST', '/api/v1/sync', payload, { timeout: 25000 });

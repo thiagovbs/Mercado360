@@ -109,6 +109,25 @@ def test_confirmacao_sem_gtin_nao_apaga_o_gtin_aprendido(device):
     assert atualizado["gtin"] == "7896089011258"
 
 
+def test_identidade_forte_absorve_mudanca_de_descricao(device):
+    original = _confirm(device, "Café Pilão", "Café", gtin="7896089011258")
+    updated = _confirm(device, "CAF PIL TRAD", "Café torrado", gtin="7896089011258")
+    assert updated["id"] == original["id"]
+    assert updated["hits"] == 2
+
+
+def test_identidades_de_aliases_distintos_geram_conflito(device):
+    _confirm(device, "Café Pilão", "Café", gtin="7896089011258")
+    _confirm(device, "Arroz Tipo 1", "Arroz", store_cnpj="12345678000199", internal_code="0007")
+    response = device.client.post(
+        f"/api/v1/households/{device.household_id}/aliases", headers=device.headers,
+        json={"description": "Café Pilão", "generic_name": "Café",
+              "store_cnpj": "12345678000199", "internal_code": "0007"},
+    )
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "alias_conflict"
+
+
 # ------------------------------------------------------------- lista e nota
 
 

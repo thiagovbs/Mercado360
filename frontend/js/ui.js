@@ -872,6 +872,7 @@
     removeComposer: removeComposer,
     setStatus: setStatus,
     setChrome: setChrome,
+    selectTab: selectTab,
     updateThemeIcon: updateThemeIcon,
     toast: toast,
     closeSheet: closeSheet,

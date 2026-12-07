@@ -14,12 +14,14 @@ testável sem subir aplicação nem banco nenhum.
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
+from sqlalchemy import and_, or_
 
-from .errors import BadRequest, NotFound
+from .changes import lock_household
+from .errors import BadRequest, Conflict, NotFound
 from .extensions import db
 from .matching import Alias as MatchAlias
 from .matching import FiscalLine, match, normalize
-from .models import ItemAlias, ShoppingItem
+from .models import BaseListItem, ItemAlias, ShoppingItem
 from .security import login_required, require_membership
 
 bp = Blueprint("aliases", __name__, url_prefix="/api/v1")
@@ -44,20 +46,25 @@ def _text(value, limit: int) -> str | None:
 
 
 def _load_aliases(household_id: str) -> tuple[list[ItemAlias], list[MatchAlias]]:
-    rows = (
-        db.session.query(ItemAlias)
+    joined = (
+        db.session.query(ItemAlias, BaseListItem)
+        .outerjoin(BaseListItem, and_(
+            BaseListItem.household_id == ItemAlias.household_id,
+            BaseListItem.id == ItemAlias.base_list_item_id,
+        ))
         .filter(ItemAlias.household_id == household_id)
         .all()
     )
-    return rows, [
+    return [row for row, _ in joined], [
         MatchAlias(
-            generic_name=row.generic_name,
+            generic_name=base.name if base else row.generic_name,
             normalized_desc=row.normalized_desc,
             gtin=row.gtin,
             store_cnpj=row.store_cnpj,
             internal_code=row.internal_code,
         )
-        for row in rows
+        for row, base in joined
+        if row.base_list_item_id is None or (base is not None and base.deleted_at is None)
     ]
 
 
@@ -153,13 +160,7 @@ def suggest(household_id: str):
 @bp.post("/households/<household_id>/aliases")
 @login_required
 def confirm(household_id: str):
-    """Grava a resposta da pessoa.
-
-    É um upsert por descrição normalizada: confirmar de novo a mesma descrição
-    com outro genérico CORRIGE a associação em vez de criar uma segunda linha
-    contraditória. É assim que o documento pede que a correção alimente o
-    aprendizado.
-    """
+    """Grava ou corrige a resposta da pessoa."""
     require_membership(household_id)
     data = _json()
 
@@ -170,28 +171,42 @@ def confirm(household_id: str):
     if not description:
         raise BadRequest("Informe a descrição da nota.")
 
-    normalized = normalize(description).text
-    if not normalized:
-        raise BadRequest("A descrição não tem nada aproveitável.")
-
     gtin = _text(data.get("gtin"), 14)
     store_cnpj = _text(data.get("store_cnpj"), 14)
     internal_code = _text(data.get("internal_code"), 40)
     source = "auto" if data.get("source") == "auto" else "confirmed"
-
-    row = (
-        db.session.query(ItemAlias)
-        .filter(
-            ItemAlias.household_id == household_id,
-            ItemAlias.normalized_desc == normalized,
-        )
-        .one_or_none()
+    lock_household(household_id)
+    row, created = learn_alias(
+        household_id, generic_name, description, gtin=gtin, store_cnpj=store_cnpj,
+        internal_code=internal_code, source=source,
     )
+    db.session.commit()
+    return jsonify(row.payload()), (201 if created else 200)
 
-    if row is None:
+
+def learn_alias(household_id, generic_name, description, *, gtin=None, store_cnpj=None,
+                internal_code=None, base_list_item_id=None, source="confirmed"):
+    """Atualiza a memória com o lock da família e a transação do chamador."""
+    normalized = normalize(description).text
+    if not normalized or len(normalized) > 255:
+        raise BadRequest("Descrição inválida para memorizar a associação.")
+    identities = [ItemAlias.normalized_desc == normalized]
+    if gtin:
+        identities.append(ItemAlias.gtin == gtin)
+    if store_cnpj and internal_code:
+        identities.append(and_(ItemAlias.store_cnpj == store_cnpj, ItemAlias.internal_code == internal_code))
+    rows = (
+        db.session.query(ItemAlias).filter(
+            ItemAlias.household_id == household_id, or_(*identities)
+        ).all()
+    )
+    if len(rows) > 1:
+        raise Conflict("Os identificadores deste produto apontam para aliases diferentes.", code="alias_conflict")
+    if not rows:
         row = ItemAlias(
             household_id=household_id,
             generic_name=generic_name,
+            base_list_item_id=base_list_item_id,
             normalized_desc=normalized,
             original_desc=description,
             gtin=gtin,
@@ -200,24 +215,30 @@ def confirm(household_id: str):
             source=source,
         )
         db.session.add(row)
-        created = True
-    else:
-        row.generic_name = generic_name
-        row.original_desc = description
-        # Códigos só substituem quando vieram; uma confirmação feita a partir
-        # de uma nota sem GTIN não deve apagar o GTIN aprendido antes.
-        if gtin:
-            row.gtin = gtin
-        if store_cnpj:
-            row.store_cnpj = store_cnpj
-        if internal_code:
-            row.internal_code = internal_code
-        row.source = source
-        row.hits = (row.hits or 0) + 1
-        created = False
+        return row, True
 
-    db.session.commit()
-    return jsonify(row.payload()), (201 if created else 200)
+    row = rows[0]
+    old_pair = (row.store_cnpj, row.internal_code)
+    new_pair = (store_cnpj, internal_code)
+    same_target = (
+        row.base_list_item_id == base_list_item_id and row.generic_name == generic_name
+    ) or (base_list_item_id is not None and row.base_list_item_id == base_list_item_id)
+    if not same_target and (
+        (row.gtin and gtin and row.gtin != gtin)
+        or (all(old_pair) and all(new_pair) and old_pair != new_pair)
+    ):
+        raise Conflict("A descrição já identifica outro código de produto.", code="alias_conflict")
+    if base_list_item_id is not None or generic_name != row.generic_name:
+        row.base_list_item_id = base_list_item_id
+    row.generic_name = generic_name
+    row.normalized_desc = normalized
+    row.original_desc = description
+    row.gtin = row.gtin or gtin
+    if not all(old_pair) and all(new_pair):
+        row.store_cnpj, row.internal_code = new_pair
+    row.source = source
+    row.hits = (row.hits or 0) + 1
+    return row, False
 
 
 @bp.get("/households/<household_id>/aliases")
@@ -239,6 +260,7 @@ def forget(household_id: str, alias_id: str):
     dispositivo offline nunca descobrir que a linha sumiu.
     """
     require_membership(household_id)
+    lock_household(household_id)
     row = (
         db.session.query(ItemAlias)
         .filter(ItemAlias.household_id == household_id, ItemAlias.id == alias_id)

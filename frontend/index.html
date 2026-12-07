@@ -17,7 +17,7 @@
 <title>Mercado360</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=3">
+<link rel="stylesheet" href="css/app.css?v=5">
 </head>
 <body>
 
@@ -82,6 +82,10 @@
       <svg aria-hidden="true"><use xlink:href="#i-gear" href="#i-gear"></use></svg>
       Ajustes
     </button>
+    <button type="button" class="tab" id="tab-fiscal" role="tab" aria-selected="false" data-view="fiscal">
+      <svg aria-hidden="true"><use xlink:href="#i-check" href="#i-check"></use></svg>
+      Notas
+    </button>
   </nav>
 </div>
 
@@ -90,10 +94,11 @@
 
 <script src="js/merge.js"></script>
 <script src="js/storage.js"></script>
-<script src="js/api.js"></script>
+<script src="js/api.js?v=5"></script>
 <script src="js/store.js?v=3"></script>
 <script src="js/sync.js?v=3"></script>
-<script src="js/ui.js?v=3"></script>
-<script src="js/app.js?v=3"></script>
+<script src="js/ui.js?v=4"></script>
+<script src="js/fiscal.js?v=5"></script>
+<script src="js/app.js?v=4"></script>
 </body>
 </html>
