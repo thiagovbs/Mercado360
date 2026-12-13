@@ -13,7 +13,7 @@ concurrency:
 jobs:
   backend:
     if: github.event.repository.visibility == 'public'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:
@@ -39,7 +39,7 @@ jobs:
           TEST_DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:5432/mercado360_test
   frontend:
     if: github.event.repository.visibility == 'public'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -67,14 +67,14 @@ jobs:
           JS
   docker:
     if: github.event.repository.visibility == 'public'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - run: docker build -f backend/Dockerfile -t mercado360:ci .
   browser:
     if: github.event.repository.visibility == 'public'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
