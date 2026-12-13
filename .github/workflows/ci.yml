@@ -1,0 +1,74 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  backend:
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: mercado360_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d mercado360_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r backend/requirements.txt
+      - run: python -m pytest -q backend/tests
+      - run: python -m pytest -q backend/tests
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:5432/mercado360_test
+  frontend:
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          find frontend -name '*.js' -print0 | xargs -0 -n1 node --check
+          npm install --no-save --no-package-lock acorn@8.15.0
+          find frontend -name '*.js' -print0 | xargs -0 -n1 ./node_modules/.bin/acorn --ecma5 --silent
+      - run: |
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const merge = require('./frontend/js/merge.js').M360Merge;
+          const item = merge.emptyItem('item', 'list');
+          const old = {t:'2026-12-01T10:00:00.000Z',d:'a'};
+          const newer = {t:'2026-12-01T10:01:00.000Z',d:'b'};
+          merge.mergeItem(item,{name:'Arroz'},{name:newer});
+          merge.mergeItem(item,{name:'Feijão',quantity:2},{name:old,quantity:old});
+          assert.equal(item.name,'Arroz');
+          assert.equal(item.quantity,2);
+          merge.deleteItem(item,old);
+          assert.deepEqual(merge.mergeItem(item,{name:'Outro'},{name:newer}),[]);
+          assert.equal(item.deleted,true);
+          JS
+  docker:
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f backend/Dockerfile -t mercado360:ci .
