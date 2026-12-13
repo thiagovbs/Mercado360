@@ -220,3 +220,16 @@ def test_price_history_weights_quantities_and_leaves_missing_months_blank(client
         "name": "Feijão", "product": "base:" + beans_id, "unit": "UN",
         "prices": [None, "10.50", None],
     }]
+
+
+@pytest.mark.parametrize("payment,code", [("Cartão de Débito 10,00", "04"),
+    ("04 - Cartão de Débito 10,00", "04"), ("Pagamento não identificado 10,00", "")])
+def test_payment_without_numeric_prefix(client, device, payment, code):
+    url = f"/api/v1/households/{device.household_id}/fiscal/receipts"
+    note = fiscal_text().replace("01 - Dinheiro 20,00", payment).replace("Troco 10,00", "Troco 0,00")
+    response = client.post(url + "/preview", headers=device.headers, json={"text": note})
+    assert response.status_code == 200, response.json
+    assert response.json["payments"][0]["code"] == code
+    assert response.json["payments"][0]["amount"] == "10.00"
+    created = client.post(url, headers=device.headers, json={"text": note})
+    assert created.status_code == 201, created.json

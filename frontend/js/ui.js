@@ -516,6 +516,7 @@
     var add = el('button', { type: 'button', className: 'btn', text: 'Novo produto' });
     var paste = el('button', { type: 'button', className: 'btn', text: 'Importar texto' });
     var send = el('button', { type: 'button', className: 'btn btn--primary' });
+    var sendBottom = el('button', { type: 'button', className: 'btn btn--primary' });
     var rows = el('ul', { className: 'base-rows' });
     var empty = el('p', { className: 'note' });
     var error = el('p', { className: 'note', role: 'status' });
@@ -525,13 +526,15 @@
         el('label', { 'for': 'base-search', text: 'Buscar produto' }), search
       ]),
       el('div', { className: 'base-actions' }, [add, paste]),
-      send, error, empty, rows
+      send, error, empty, rows, sendBottom
     ]);
 
     function updateButton() {
       var count = Object.keys(selected).length;
       send.disabled = !count || !store.getState().list_id;
       send.textContent = count ? 'Adicionar à lista atual (' + count + ')' : 'Adicionar à lista atual';
+      sendBottom.disabled = send.disabled;
+      sendBottom.textContent = send.textContent;
     }
 
     function redraw(items, names) {
@@ -588,7 +591,7 @@
     search.addEventListener('input', refresh, false);
     add.addEventListener('click', function () { openBaseForm(store, null, false); }, false);
     paste.addEventListener('click', function () { openBaseForm(store, null, true); }, false);
-    send.addEventListener('click', function () {
+    function sendSelection() {
       var count = store.addBaseSelection(selected);
       selected = Object.create(null);
       updateButton();
@@ -597,7 +600,9 @@
         handlers.showView('list');
         toast(count === 1 ? '1 produto adicionado' : count + ' produtos adicionados');
       }
-    }, false);
+    }
+    send.addEventListener('click', sendSelection, false);
+    sendBottom.addEventListener('click', sendSelection, false);
 
     return { root: root, household: household, refresh: refresh };
   }

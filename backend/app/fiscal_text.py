@@ -1,6 +1,7 @@
 """Leitura de texto de NFC-e da SEFAZ-RJ, adaptada da PoC Mercado360."""
 
 import re
+import unicodedata
 
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import datetime, timezone
@@ -111,15 +112,25 @@ def extrair_pagamentos(texto):
         return pagamentos
 
     padrao = (
-        r"^\s*(\d{2})\s*[-–]\s*"
-        r"(.+?)\s+(" + NUMERO + r")\s*$"
+        r"^[ \t]*(?:(\d{2})[ \t]*[-–][ \t]*)?"
+        r"(.+?)[ \t]+(" + NUMERO + r")[ \t]*$"
     )
 
+    codigos = {"dinheiro": "01", "cheque": "02", "cartao de credito": "03",
+               "cartao de debito": "04", "credito loja": "05",
+               "vale alimentacao": "10", "vale refeicao": "11",
+               "vale presente": "12", "vale combustivel": "13",
+               "pix dinamico": "17", "transferencia bancaria, carteira digital": "18",
+               "pix estatico": "20", "sem pagamento": "90", "outros": "99"}
     for item in re.finditer(
         padrao, bloco, re.MULTILINE
     ):
+        descricao = item[2].strip()
+        chave = "".join(c for c in unicodedata.normalize("NFD", descricao.lower())
+                        if not unicodedata.combining(c))
+        chave = " ".join(chave.replace("-", " ").split())
         pagamentos.append({
-            "codigo": item[1],
+            "codigo": item[1] or codigos.get(chave, ""),
             "descricao": item[2].strip(),
             "valor": moeda(decimal_br(item[3]))
         })
