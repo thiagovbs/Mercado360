@@ -1,5 +1,7 @@
 # Mercado360
 
+[![CI](https://github.com/thiagovbs/Mercado360/actions/workflows/ci.yml/badge.svg)](https://github.com/thiagovbs/Mercado360/actions/workflows/ci.yml)
+
 Lista de compras da família que funciona sem internet, sincroniza sozinha quando
 a conexão volta e roda num iPod Touch de 2015.
 
