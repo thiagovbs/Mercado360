@@ -12,7 +12,7 @@
  *    como se fosse novo, que e pior do que não ter resposta nenhuma.
  */
 
-var VERSION = 'm360-v7';
+var VERSION = 'm360-v8';
 var SHELL = [
   './',
   'index.html',
@@ -23,7 +23,7 @@ var SHELL = [
   'js/api.js?v=7',
   'js/store.js?v=3',
   'js/sync.js?v=3',
-  'js/ui.js?v=4',
+  'js/ui.js?v=5',
   'js/fiscal.js?v=7',
   'js/app.js?v=4',
   'fonts/archivo-latin-400.woff2',
