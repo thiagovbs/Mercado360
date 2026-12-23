@@ -335,11 +335,34 @@
       learn.disabled = true;
       remember.insertBefore(learn, remember.firstChild);
 
-      function updateChoice() {
+      var item = result.items[index];
+      var candidates = item.generic_name ? [item.generic_name] : (item.suggestions || []);
+      var candidate = candidates.length ? candidates[0] : null;
+
+      function choose(select, options) {
+        if (!select || !candidate) { return; }
+        for (var i = 0; i < options.length; i += 1) {
+          if (options[i].name === candidate) {
+            select.value = options[i].id;
+            return;
+          }
+        }
+      }
+
+      choose(base, result.base_items);
+      choose(cart, result.cart);
+
+      function updateLearn() {
         learn.disabled = !(cart && cart.value) && !(base && base.value);
-        if (learn.disabled) { learn.checked = false; }
+        learn.checked = !learn.disabled;
+      }
+
+      function updateChoice() {
+        updateLearn();
         updateSummary();
       }
+
+      updateLearn();
 
       if (cart) { cart.addEventListener('change', updateChoice); }
       if (base) { base.addEventListener('change', updateChoice); }
