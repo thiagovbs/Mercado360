@@ -233,3 +233,35 @@ def test_payment_without_numeric_prefix(client, device, payment, code):
     assert response.json["payments"][0]["amount"] == "10.00"
     created = client.post(url, headers=device.headers, json={"text": note})
     assert created.status_code == 201, created.json
+
+
+@pytest.mark.parametrize("payment_lines,change,expected", [
+    ("Cartão de Débito 6,50\nCartão de Débito 2,00\nCartão de Débito 1,50",
+     "0,00", [("04", "6.50"), ("04", "2.00"), ("04", "1.50")]),
+    ("04 - Cartão de Débito 4,00\n03 - Cartão de Crédito 6,00",
+     "0,00", [("04", "4.00"), ("03", "6.00")]),
+    ("01 - Dinheiro 10,00\nCartão de Débito 5,00",
+     "5,00", [("01", "10.00"), ("04", "5.00")]),
+])
+def test_multiple_payments_preview_and_import(client, device, payment_lines, change, expected):
+    url = f"/api/v1/households/{device.household_id}/fiscal/receipts"
+    note = fiscal_text().replace("01 - Dinheiro 20,00", payment_lines).replace(
+        "Troco 10,00", "Troco " + change)
+    preview = client.post(url + "/preview", headers=device.headers, json={"text": note})
+    assert preview.status_code == 200, preview.json
+    assert [(p["code"], p["amount"]) for p in preview.json["payments"]] == expected
+    created = client.post(url, headers=device.headers, json={"text": note})
+    assert created.status_code == 201, created.json
+    detail = client.get(url + "/" + created.json["receipt"]["id"], headers=device.headers)
+    assert detail.status_code == 200
+    assert sorted((p["code"], p["amount"]) for p in detail.json["payments"]) == sorted(expected)
+
+
+def test_multiple_payments_with_invalid_total_are_rejected(client, device):
+    url = f"/api/v1/households/{device.household_id}/fiscal/receipts"
+    note = fiscal_text().replace("01 - Dinheiro 20,00",
+        "Cartão de Débito 6,00\nCartão de Débito 3,00").replace("Troco 10,00", "Troco 0,00")
+    response = client.post(url, headers=device.headers, json={"text": note})
+    assert response.status_code == 400
+    assert "total_pagamentos" in response.json["error"]["details"]
+    assert client.get(url, headers=device.headers).json["receipts"] == []
