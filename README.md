@@ -49,6 +49,10 @@ Lista Base, importação fiscal, conciliação e painéis. A suíte usa SQLite p
 também a concorrência real, defina `TEST_DATABASE_URL` apontando para um
 PostgreSQL **descartável**. A suíte cria e remove tabelas nesse banco.
 
+A [CI automática](.github/workflows/ci.yml) roda em pushes e pull requests para `main`: Pytest com SQLite e PostgreSQL 16, sintaxe JavaScript, compatibilidade ES5, teste de resolução de conflitos e build Docker. Os testes de regressão fiscal incluem pagamentos múltiplos, modalidades distintas, código opcional, troco e rejeição de totais divergentes.
+
+Os testes de navegador com Playwright (Chromium e WebKit) ficam em um [workflow E2E manual](.github/workflows/e2e.yml), independente da CI principal. Ambos usam runners Ubuntu 24.04 e são condicionados à visibilidade pública do repositório.
+
 ---
 
 ## HTTPS na rede de casa
@@ -157,16 +161,26 @@ quantidade — `3 Iogurte`, `1,5 kg Banana`. Número no meio ou no fim continua
 fazendo parte do nome, porque em `Arroz 5kg` o `5kg` é a embalagem, não a
 quantidade.
 
+**Lista Base:** mantenha os produtos recorrentes em um catálogo permanente, selecione vários itens e use **Adicionar à lista atual** no início ou no final da listagem. A inclusão evita duplicidades e não remove os produtos do catálogo.
+
 ## Notas fiscais e histórico
 
 1. Copie o texto da consulta da NFC-e da SEFAZ-RJ e cole em **Notas**.
-2. Toque em **Conferir nota** para revisar os itens e as sugestões. Em cada
-   linha, escolha um item do carrinho, da Lista Base ou de ambos. Compras
-   extras podem ficar sem vínculo.
-3. Marque **Memorizar associação** para aproveitar a identificação em notas
-   futuras. Toque em **Importar nota** para gravar a compra. A mesma chave
-   pode ser importada uma vez por família.
-4. Em **Histórico**, abra uma compra para conferir os itens e os vínculos.
+2. Toque em **Conferir nota**. A aplicação pré-seleciona a associação reconhecida ou a primeira sugestão disponível, quando houver um item correspondente no carrinho ou na Lista Base. Se o mesmo nome estiver nas duas listas, ambas são selecionadas. Sem sugestão correspondente, a linha permanece sem vínculo.
+3. Revise as seleções e ajuste as exceções. **Memorizar associação** é marcado automaticamente quando um vínculo é selecionado, inclusive manualmente, e pode ser desmarcado antes da importação. Ao remover todos os vínculos, a opção é desmarcada e desabilitada.
+4. Toque em **Importar nota** para gravar a compra e as associações escolhidas. A mesma chave pode ser importada uma vez por família.
+5. Em **Histórico**, abra uma compra para conferir os itens e os vínculos.
+
+### Validação fiscal e pagamentos
+
+O parser de texto (`backend/app/fiscal_text.py`) valida a chave de acesso, o CNPJ, a quantidade de linhas, a soma dos produtos, os descontos, o total líquido, a emissão, o protocolo e os pagamentos. Valores monetários são tratados com `Decimal`.
+
+- Aceita pagamentos com ou sem prefixo numérico, inferindo o código fiscal de modalidades conhecidas quando omitido.
+- Preserva múltiplos pagamentos individualmente, inclusive parcelas de uma mesma modalidade e combinações de modalidades diferentes.
+- Confere a soma dos pagamentos menos o troco contra o valor líquido da nota. Divergências impedem a importação.
+- Preserva linhas repetidas de produtos; cada linha fiscal é contabilizada separadamente.
+
+A validação verifica a consistência dos dados copiados, não a autenticidade da nota junto à SEFAZ.
 
 A importação, o histórico e os painéis precisam de conexão com o servidor.
 A lista de compras continua disponível offline.
@@ -302,8 +316,7 @@ nem banco.
 
 ### A regra central
 
-**Semelhança de texto nunca associa sozinha.** Ela sugere; quem confirma é a
-pessoa. Só evidência aprendida associa automaticamente.
+**Sugestão não é confirmação.** O motor distingue evidências aprendidas de similaridade com nomes da lista. A interface pré-seleciona a associação reconhecida ou a primeira sugestão, mas só grava os vínculos quando a pessoa confirma a importação.
 
 O motivo é concreto: `LEITE CONDENSADO` contém `Leite` inteiro e marca 100 em
 qualquer medida de similaridade por tokens. Associar automaticamente colocaria
@@ -311,18 +324,17 @@ leite condensado na conta do leite para sempre, em silêncio. Separar
 `CONDENSADO` (muda o produto) de `TIO JOAO` (é só a marca) exige saber quais
 palavras são marca — e isso o sistema não sabe no primeiro uso.
 
-Então ele começa perguntando e vai ficando quieto. Cada confirmação vira um
-alias, e o que foi perguntado uma vez não se pergunta de novo.
+O fluxo combina aprendizado persistente de aliases por família e revisão humana. Quando a opção de memorizar está marcada, a confirmação da importação registra a associação para notas futuras. Assim, a tarefa evolui de associação manual para revisão de exceções, sem depender de serviços externos de IA. Como sugestões por similaridade também podem ser pré-selecionadas, a revisão antes de importar é importante.
 
 ### Ordem de evidência
 
 | Evidência | Resultado |
 |---|---|
-| GTIN já associado | associa sozinho |
-| Código interno + CNPJ da loja | associa sozinho |
-| Descrição idêntica a uma confirmada | associa sozinho |
-| Parecida com uma descrição confirmada (≥ 90, com folga sobre a segunda) | associa sozinho |
-| Parecida com um nome que está na lista | **só sugere** |
+| GTIN já associado | associação reconhecida |
+| Código interno + CNPJ da loja | associação reconhecida |
+| Descrição idêntica a uma confirmada | associação reconhecida |
+| Parecida com uma descrição confirmada (≥ 90, com folga sobre a segunda) | associação reconhecida |
+| Parecida com um nome que está na lista | sugestão pré-selecionável, sujeita a revisão |
 | Nada acima de 70 | não sugere nada |
 
 O código interno só vale dentro do mesmo estabelecimento: o código 7 de um
