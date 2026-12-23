@@ -103,7 +103,7 @@ def extrair_pagamentos(texto):
     bloco = capturar(
         r"Forma de pagamento:[\s\S]*?"
         r"Valor pago R\$:\s*([\s\S]*?)"
-        r"(?=Troco|Informa[cç][aã]o dos Tributos|EMISS[AÃ]O|$)",
+        r"(?=Troco|Informa[cç][aã]o dos Tributos|EMISS[AÃ]O|\Z)",
         texto,
         obrigatorio=False
     )
